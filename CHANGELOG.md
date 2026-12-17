@@ -6,6 +6,11 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- **`docs/DEPLOY_K8S.md`: durable content store + S3 face with no ZFS.** Config, the unprivileged non-root
+  Deployment differences, what the digest-keyed S3 face does and does not accept, and a curl smoke test, from a
+  verified k3s deployment of v0.4.4.
+
 ## [0.4.4] — 2026-11-02
 
 Pins survive a restart and S3 writes can pin; S3 `ListObjectsV2`; NFS hard links; Trident discovery fixes.

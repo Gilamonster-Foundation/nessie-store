@@ -154,6 +154,68 @@ feed it a mem config from a ConfigMap. In `deployment.yaml`:
 State is not durable across restarts in this mode — it is for kicking the tires,
 not for storing data.
 
+For a **durable** deployment that also needs no ZFS, see the next section.
+
+## Durable content store + S3 face (no ZFS)
+
+The other half of the project needs no pool and no privilege: the content-addressed
+store (`[cas]`) with its S3 face, kept on an ordinary PVC. Verified on k3s with
+v0.4.4 on a replicated block-storage PVC. Same idea as the section above: skip the
+ZFS-bootstrapping entrypoint and hand the binary a config.
+
+**Config** (ConfigMap mounted at `/config`):
+
+```toml
+listen = "0.0.0.0:8443"        # ONTAP-style control plane; HTTPS, self-signed cert generated in data_dir/tls
+data_dir = "/data"
+backend = "mem"                # the volume surface stays in-memory: no ZFS
+admin_username = "admin"       # password from NESSIE_ADMIN_PASSWORD
+nfs_enabled = false
+
+[cas]
+mode = "write_only"            # an archive: never evicts. Use "lru" for a cache.
+replication_factor = 1         # single node; startup logs a WARN "no redundancy" (expected)
+byte_budget = 16106127360      # hard capacity; keep it below the PVC size
+backend = "disk"               # "mem" loses blobs on restart
+path = "/data/cas"
+
+[s3]
+enabled = true
+listen = "0.0.0.0:9000"        # plain HTTP: terminate TLS at your ingress
+access_key = "nessie"          # secret from NESSIE_S3_SECRET_KEY
+pin_on_put = true
+```
+
+**Deployment differences from `deploy/k8s/deployment.yaml`:**
+
+- no `privileged`, no `dev-zfs` volume, no `NESSIE_ZFS_POOL` / `NESSIE_VDEV_SIZE`;
+- `command: ["nessie-store", "serve", "--config", "/config/config.toml"]` (bypasses the entrypoint);
+- env `NESSIE_ADMIN_PASSWORD` and **`NESSIE_S3_SECRET_KEY`** from a Secret. The daemon refuses to start the S3 face while the
+  secret is still the default;
+- it runs fine **non-root and fully unprivileged**. Tested: `runAsUser/runAsGroup/fsGroup: 10001`,
+  `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`. `fsGroup` matters: the daemon
+  writes `data_dir/{cas,tls,identity.json}` and the PVC must be group-writable;
+- ports 8443 (control) and 9000 (S3); a TCP readiness probe on 9000 is enough;
+- `strategy: Recreate` for a single RWO volume; a private image needs `imagePullSecrets`.
+
+**What the S3 face is.** It is a cache face, not a general bucket: it serves only **digest-keyed** objects, keys shaped
+`cas/<xx>/<sha256-hex>` (bazel-remote's S3 backend uses this layout). A PutObject whose bytes do not hash to the key is refused
+(400), and arbitrary names (`aws s3 cp notes.txt ...`, boto3 with your own keys) are refused too, because mutable names are not
+implemented yet (see `crates/nessie-s3`). `DeleteObject` only drops a pin. In `write_only`, a write past `byte_budget` is refused
+(S3 507, per `docs/status.md`; not exercised in this test).
+
+**Smoke test** (curl >= 7.75 for `--aws-sigv4`; replace host and credentials):
+
+```bash
+body="hello $(date +%s)"; hex=$(printf '%s' "$body" | sha256sum | cut -d' ' -f1); key="cas/${hex:0:2}/$hex"
+S3="http://nessie-store.nessie-store.svc:9000/cache"      # the bucket segment is arbitrary
+curl -s --aws-sigv4 "aws:amz:us-east-1:s3" -u "nessie:$NESSIE_S3_SECRET_KEY" -X PUT --data-binary "$body" "$S3/$key" -w '%{http_code}\n'   # 200
+curl -s --aws-sigv4 "aws:amz:us-east-1:s3" -u "nessie:$NESSIE_S3_SECRET_KEY" "$S3/$key"                                                  # the bytes
+curl -s --aws-sigv4 "aws:amz:us-east-1:s3" -u "nessie:$NESSIE_S3_SECRET_KEY" -X PUT --data-binary x "$S3/cas/00/$(printf 0%.0s {1..64})" -w '%{http_code}\n'  # 400, wrong digest
+```
+
+Observed on a 20 GiB volume: starts in about a second, idle memory is negligible, `/data` holds `cas/`, `tls/`, `identity.json`.
+
 ## Graduating to NetApp
 
 Same promise as every other surface: this is an on-ramp, not a scale
