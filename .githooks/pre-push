@@ -3,9 +3,9 @@
 #
 # PIPELINE PARITY: This hook mirrors the per-PR Rust jobs in
 # .github/workflows/ci.yml (lint: cargo fmt --check + cargo clippy -D warnings;
-# test: cargo test), plus a local docs-drift check (README crate inventory vs
-# crates/, also run by `just doc-check`). When editing this file, verify it still
-# matches that pipeline (workspace rule:
+# test: cargo test; lint: jj-lib boundary), plus a local docs-drift check (README
+# crate inventory vs crates/, also run by `just doc-check`). When editing this
+# file, verify it still matches that pipeline (workspace rule:
 # "Push Hook Governance"). The aggressive supersets (deep-regression, cross-os,
 # security-audit, live-zfs, release) are CI-only and intentionally NOT run here.
 # The per-crate wheel build + pytest (ci.yml test-py) is also CI-only; clippy
@@ -50,6 +50,9 @@ run "cargo test --workspace" cargo test --workspace --locked
 # Documentation-drift guard — cheap bash check, also run by `just doc-check`.
 # The README crate inventory must match crates/ on disk.
 run "doc-drift (README inventory)" bash scripts/check-doc-drift.sh
+
+# jj-lib boundary guard — mirrors the ci.yml lint step and `just boundary-check`.
+run "jj-lib boundary" bash scripts/check-jj-boundary.sh
 
 # Python lint mirrors ci.yml (no-op until python sources exist).
 if compgen -G "crates/*/python" >/dev/null 2>&1; then

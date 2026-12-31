@@ -1,6 +1,7 @@
 # nessie-store — per-PR merge gate.
 #
-# HOOK PARITY: The Rust gate (fmt-check + clippy -D warnings + test) is mirrored
+# HOOK PARITY: The Rust gate (fmt-check + clippy -D warnings + test) and the
+# jj-lib boundary check (scripts/check-jj-boundary.sh) are mirrored
 # locally by `.githooks/pre-push` and `just ci-check`. When editing those steps,
 # update BOTH to match (workspace rule: "Push Hook Governance"). NOTE: the
 # `clippy --all-features` step compiles every crate's PyO3 bindings, so binding
@@ -48,6 +49,10 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (zero warnings)
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Only nessie-repo-jj may depend on jj-lib, and none of its public items
+      # may name a jj-lib type. HOOK PARITY: also in the pre-push hook.
+      - name: jj-lib boundary
+        run: bash scripts/check-jj-boundary.sh
       # Each crate builds alone, as `cargo publish` verifies it: no feature borrowed
       # from a sibling through workspace unification (0.4.1's nessie-mtls lost
       # rustls `std` this way). HOOK PARITY: CI-only, a whole-tree check.

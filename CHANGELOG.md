@@ -20,6 +20,9 @@ All notable changes to nessie-store are documented here. The format follows
   the server. Workspaces have no checkout on disk. Conflicts are stored in the commit, and merging is jj's, so
   edits to different lines of one file combine. One writer thread per volume serializes callers. `prune` needs
   the `git` executable, for `git gc`.
+- **`scripts/check-jj-boundary.sh`: `jj-lib` stays behind one crate.** The check fails if any crate other than
+  `nessie-repo-jj` depends on a `jj-*` crate, or if a public item of `nessie-repo-jj` mentions `jj_lib`. It runs
+  in `just check`, the pre-push hook and the CI lint job.
 - **`nessie-merge`: the landing loop for a volume.** One pass rebases every workspace onto the trunk and lands each
   finished change that is clean, one at a time, so the trunk stays a line. The change finished first wins a
   contested file. A conflicted change is reported and left for its owner, and blocks nobody. A workspace whose
