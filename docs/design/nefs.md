@@ -26,8 +26,11 @@ writers never block each other.
 5. **Every login has its own workspace.** Nobody sees another writer's half-written file.
 6. **The server lands changes.** A merge loop rebases each finished change onto the trunk and
    fast-forwards the trunk to it. Trunk history is linear, one commit per finished change.
-7. **A conflict is data.** It is recorded in the conflicted workspace's commit and blocks nobody
-   else. Git stops a merge at a conflict. A server merging for many clients cannot.
+7. **A conflict is data, and it does not last.** Git stops a merge at a conflict. A server
+   merging for many clients cannot, and a file server cannot hand a client conflict markers. So
+   the merge loop lands the conflicting change as its author saved it, then adds one commit of
+   its own that keeps both versions as files. Every version is in trunk history, and after a
+   pass no workspace holds a conflict.
 
 ## What a mount is
 
@@ -38,7 +41,17 @@ trunk plus the login's own unlanded work.
   `quiet_secs` with no write (120 by default) the server commits what changed as one change,
   authored by the login, and wakes the merge loop.
 - **Landing.** The loop rebases the change onto the trunk. If it is clean, the trunk moves to it
-  by compare-and-swap. If it conflicts, it stays in the workspace and the trunk does not take it.
+  by compare-and-swap.
+- **Reconciling.** If the change conflicts, it lands anyway, as two commits and one move of the
+  trunk. The first is the change exactly as its author saved it. The second is the volume's own
+  and settles each conflicted path:
+  - Both sides hold a file: the first to land keeps the name, and the other is written beside it
+    as `plan.conflict-<login>-<UTC time>.md`.
+  - One side removed the path and the other changed it: the changed file stays.
+
+  Nobody is refused and nobody waits. To merge the two by hand, edit one file and delete the
+  other. This covers two changes that were both committed before either landed. See the limits
+  for a save that was not.
 - **Following.** After a landing the loop rebases every other workspace, so other people's
   commits appear in a mount with nobody asking.
 - **Ignored files.** `.DS_Store`, `._*`, editor swap and backup files and the like stay in the
@@ -110,8 +123,17 @@ served as its pointer file.** Nothing is smudged.
 
 ## Limits of phase 1
 
-- A conflicted workspace shows the trunk's side of a file plus the login's own saved copy.
-  Seeing and resolving the recorded conflict through the mount is phase 2.
+- Reconciling has one built-in rule, keep both. Rules a volume writes for itself are phase 2.
+- **A save still in the spool does not conflict.** A save waits in the spool for `quiet_secs`
+  before it is committed. If someone else's change to the same file lands in that time, the
+  save is committed on top of it and replaces it, with no sibling. The replaced version is in
+  history only. Until this is fixed, two logins editing one file within `quiet_secs` of each
+  other usually end this way.
+- A file's modified time does not move when a landing rewrites it under an open editor, so the
+  editor may not notice, and its next save puts the old text back over the new. Both are still
+  in history.
+- A conflict the server cannot reduce to two sides and a base stays in its workspace: the path
+  shows as an empty file that cannot be read until its owner saves over it.
 - Files are held whole in memory while they are read from or committed to a volume.
 - There is no push to a remote. The trunk is in the volume's git directory only.
 - A deleted GitHub account keeps its cached keys. Remove the login from the allowlist.
@@ -122,7 +144,7 @@ served as its pointer file.** Nothing is smudged.
 
 | Phase | Work |
 | ----- | ---- |
-| 2 | conflicts shown in the mount and resolved by saving, a control directory, `exec` commands, undo from the operation log, `land = "client"` and `"review"`, a two-way git bridge, read-only revision paths |
+| 2 | reconciliation rules a volume writes for itself, an admin role, a control directory, `exec` commands, undo from the operation log, `land = "client"` and `"review"`, a two-way git bridge, read-only revision paths |
 | 3 | short-lived SSH certificates for agents, signed with the owner's key, and a checkout-and-sync mode for sandboxes with no FUSE |
 | 4 | append-only volumes and a messages volume built on them |
 | 5 | composite volumes published as immutable generations |

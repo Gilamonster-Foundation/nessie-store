@@ -52,7 +52,7 @@ mod writer;
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Side, Workspace, WorkspaceId,
+    Side, Verdict, Workspace, WorkspaceId,
 };
 use std::io::Read;
 use std::path::Path;
@@ -210,6 +210,25 @@ impl Repo for JjRepo {
         let (id, expected) = (workspace.clone(), expected_trunk.clone());
         self.writer
             .call(async move |volume| volume.land(&id, &expected).await)
+    }
+
+    fn reconcile(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
+    ) -> Result<LandOutcome, RepoError> {
+        let (id, expected, description) = (
+            workspace.clone(),
+            expected_trunk.clone(),
+            description.to_owned(),
+        );
+        self.writer.call(async move |volume| {
+            volume
+                .reconcile(&id, &expected, verdicts, &description)
+                .await
+        })
     }
 
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {

@@ -25,6 +25,10 @@
 //!   compare-and-swap and only as a fast-forward. A conflicted change is refused,
 //!   which blocks nobody else. Saving a clean file over a conflicted path and
 //!   finishing again clears it.
+//! - [`Repo::reconcile`] lands a conflicted change all the same: first as its
+//!   author saved it, then one commit by the volume that applies a
+//!   [`Verdict`] to each conflicted path. Both reach the trunk in one move, so
+//!   every side of the conflict is in the trunk's history.
 //! - Every call that changes the repository is one entry in the **operation
 //!   log**. A call that changes nothing records nothing.
 //!
@@ -59,5 +63,5 @@ pub use path::{RepoPath, WorkspaceId};
 pub use repo::Repo;
 pub use types::{
     CommitInfo, CommitRef, Conflict, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Side,
-    Sides, Workspace,
+    Sides, Verdict, Workspace,
 };

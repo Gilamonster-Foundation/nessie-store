@@ -3866,6 +3866,7 @@ dependencies = [
 name = "nessie-merge"
 version = "0.5.0"
 dependencies = [
+ "chrono",
  "nessie-repo",
  "nessie-repo-mem",
  "thiserror 1.0.69",

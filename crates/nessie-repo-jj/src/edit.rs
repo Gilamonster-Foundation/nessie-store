@@ -69,7 +69,7 @@ async fn is_dir(tree: &MergedTree, path: &RepoPath) -> Result<bool> {
 
 /// Refuse `path` if one of its parent directories is a file, a link or a
 /// conflict.
-async fn check_parents(tree: &MergedTree, path: &RepoPath) -> Result<()> {
+pub(crate) async fn check_parents(tree: &MergedTree, path: &RepoPath) -> Result<()> {
     let mut parent = path.parent();
     while let Some(dir) = parent.filter(|dir| !dir.is_root()) {
         if matches!(node_at(tree, &dir).await?, Some(node) if !matches!(node, Node::Dir)) {
@@ -92,7 +92,11 @@ async fn check_place(tree: &MergedTree, path: &RepoPath) -> Result<()> {
 
 /// Set `path` to `value` on every side of `tree`, which clears a conflict
 /// there. `None` removes the path, a directory with everything under it.
-async fn set(tree: MergedTree, path: &RepoPath, value: Option<TreeValue>) -> Result<MergedTree> {
+pub(crate) async fn set(
+    tree: MergedTree,
+    path: &RepoPath,
+    value: Option<TreeValue>,
+) -> Result<MergedTree> {
     let mut builder = MergedTreeBuilder::new(tree);
     builder.set_or_remove(jj_path(path)?, value);
     builder.write_tree().await.map_err(backend)

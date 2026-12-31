@@ -59,6 +59,21 @@ pub enum Side {
     Incoming,
 }
 
+/// What to do with one conflicted path. See [`Repo::reconcile`](crate::Repo::reconcile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The path takes the trunk's side, and what the incoming side holds, if
+    /// anything, moves to `sibling`. Both stay in the tree.
+    KeepBoth {
+        /// Where the incoming side goes. Nothing may be there already.
+        sibling: RepoPath,
+    },
+    /// The path takes the trunk's side.
+    TakeTrunk,
+    /// The path keeps the incoming side.
+    TakeIncoming,
+}
+
 /// The state of one workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
@@ -189,6 +204,10 @@ pub enum LandOutcome {
     /// The workspace does not sit on the current trunk. Rebase it first.
     NotFastForward,
     /// The pending change holds a conflict. The trunk never takes one.
+    ///
+    /// From [`Repo::reconcile`](crate::Repo::reconcile): a conflict could not
+    /// be settled. It has no verdict, its sides are not known, or the working
+    /// copy has saved over it since.
     Conflicted,
 }
 

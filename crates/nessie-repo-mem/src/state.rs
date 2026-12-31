@@ -4,7 +4,7 @@
 use crate::tree::{self, Tree};
 use nessie_repo::{
     ChangeId, CommitId, CommitRef, Conflict, LandOutcome, Operation, OperationId, Pruned,
-    RepoError, Sides, Workspace, WorkspaceId,
+    RepoError, RepoPath, Sides, Verdict, Workspace, WorkspaceId,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -257,6 +257,99 @@ impl State {
         self.workspaces.insert(id.clone(), slot);
         self.log(format!("land {id}"));
         Ok(LandOutcome::Landed { trunk: pending })
+    }
+
+    pub(crate) fn reconcile(
+        &mut self,
+        id: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: &[(RepoPath, Verdict)],
+        description: &str,
+    ) -> Result<LandOutcome, RepoError> {
+        let slot = self.slot(id)?.clone();
+        let Some(pending) = slot.pending else {
+            return Ok(LandOutcome::NothingToLand);
+        };
+        if *expected_trunk != self.trunk {
+            return Ok(LandOutcome::TrunkMoved {
+                trunk: self.trunk.clone(),
+            });
+        }
+        if slot.base != self.trunk {
+            return Ok(LandOutcome::NotFastForward);
+        }
+        let sealed = self.commit(&pending)?;
+        let working = Arc::clone(&self.commit(&slot.working_copy)?.tree);
+        let conflicts: Vec<(RepoPath, tree::Sides)> = tree::conflicts(&sealed.tree)
+            .map(|(path, sides)| (path.clone(), sides.clone()))
+            .collect();
+        let sides_at = |path: &RepoPath| conflicts.iter().find(|(p, _)| p == path).map(|c| &c.1);
+        if conflicts.is_empty() {
+            return self.land(id, expected_trunk);
+        }
+        // Every conflict needs a verdict, and the working copy must still
+        // hold it: a save over it would be thrown away here.
+        let unsettled = |path: &RepoPath| {
+            !verdicts.iter().any(|(p, _)| p == path) || working.get(path) != sealed.tree.get(path)
+        };
+        if conflicts.iter().any(|(path, _)| unsettled(path)) {
+            return Ok(LandOutcome::Conflicted);
+        }
+
+        // The change as its author saved it, then the verdicts on top.
+        let mut settled = (*sealed.tree).clone();
+        for (path, sides) in &conflicts {
+            tree::put(&mut settled, path, &sides.incoming)?;
+        }
+        let mut reconciled = settled.clone();
+        for (path, verdict) in verdicts {
+            let Some(sides) = sides_at(path) else {
+                continue;
+            };
+            match verdict {
+                Verdict::TakeIncoming => {}
+                Verdict::TakeTrunk => tree::put(&mut reconciled, path, &sides.trunk)?,
+                Verdict::KeepBoth { sibling } => {
+                    if sibling.is_root() || tree::kind_at(&reconciled, sibling).is_some() {
+                        return Err(RepoError::InvalidPath(format!(
+                            "{sibling} cannot take the other side of {path}"
+                        )));
+                    }
+                    tree::put(&mut reconciled, sibling, &sides.incoming)?;
+                    tree::put(&mut reconciled, path, &sides.trunk)?;
+                }
+            }
+        }
+
+        let (change, author) = (sealed.change.clone(), sealed.author.clone());
+        let sealed_description = sealed.description.clone();
+        let old_parent = Arc::clone(&sealed.tree);
+        let base = Some(slot.base.clone());
+        let mut head = self.add_commit(
+            change,
+            base,
+            &author,
+            &sealed_description,
+            Arc::new(settled.clone()),
+        );
+        if reconciled != settled {
+            let own = self.mint_change();
+            head = self.add_commit(own, Some(head), "", description, Arc::new(reconciled));
+        }
+        // Carry what the working copy saved elsewhere onto the new trunk.
+        let new_parent = Arc::clone(&self.commit(&head)?.tree);
+        let moved = Arc::new(tree::merge(&old_parent, &new_parent, &working));
+        let change = self.commit(&slot.working_copy)?.change.clone();
+        let working_copy = self.add_commit(change, Some(head.clone()), id.login(), "", moved);
+        self.trunk = head.clone();
+        let slot = Slot {
+            base: head.clone(),
+            pending: None,
+            working_copy,
+        };
+        self.workspaces.insert(id.clone(), slot);
+        self.log(format!("reconcile {id}"));
+        Ok(LandOutcome::Landed { trunk: head })
     }
 
     pub(crate) fn prune(&mut self, keep: usize) -> Pruned {

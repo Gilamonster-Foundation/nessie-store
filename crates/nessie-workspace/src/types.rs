@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime};
 /// What kind of thing a path is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A regular file. A conflicted path also shows as one, of length zero.
+    /// A regular file. A conflicted path also shows as one, of length zero,
+    /// until the merge loop or its owner settles it.
     File,
     /// A directory.
     Dir,

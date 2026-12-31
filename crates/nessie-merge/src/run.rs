@@ -3,6 +3,7 @@
 use crate::pass::{Report, pass};
 use nessie_repo::{Repo, WorkspaceId};
 use std::sync::mpsc::Receiver;
+use std::time::SystemTime;
 
 /// How many operations [`Wake::Maintain`] keeps in the log.
 pub const KEEP_OPERATIONS: usize = 1000;
@@ -37,7 +38,7 @@ pub fn run(repo: &dyn Repo, wake: &Receiver<Wake>, mut observe: impl FnMut(&Repo
                 Wake::Maintain => maintain = true,
             }
         }
-        match pass(repo, &finished) {
+        match pass(repo, &finished, SystemTime::now()) {
             Ok(report) => {
                 for failure in &report.failed {
                     tracing::error!(workspace = %failure.workspace, error = %failure.error, "merge pass skipped a workspace");
