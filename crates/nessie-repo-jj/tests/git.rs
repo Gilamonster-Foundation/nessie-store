@@ -305,3 +305,34 @@ fn a_history_git_brought_in_keeps_its_authors() {
         .collect();
     assert_eq!(told, [("Carol", "first")]);
 }
+
+/// Regression: a commit was authored at the time its workspace was opened, or
+/// last finished, and not when the change itself was finished. A login that
+/// connected last week and saved today got last week's date in `git log`.
+#[test]
+fn a_change_is_authored_when_it_is_finished() {
+    if !have_git("a_change_is_authored_when_it_is_finished") {
+        return;
+    }
+    let dir = TempDir::new("git-author-time");
+    let volume = dir.path().join("volume");
+    let repo = JjRepo::init(&volume, JjConfig::default()).expect("init");
+    let alice = ws("alice", "laptop");
+    repo.open_workspace(&alice).expect("open");
+    // Git keeps whole seconds, so the two moments must be in different ones.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let before_the_change = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_secs();
+    change(&repo, &alice, "a.txt", b"a", "add a.txt");
+    land(&repo, &alice);
+
+    let authored: u64 = git(&volume.join("git"), &["log", "-1", "--format=%at", "main"])
+        .parse()
+        .expect("a time");
+    assert!(
+        authored >= before_the_change,
+        "authored at {authored}, before the change was made at {before_the_change}"
+    );
+}

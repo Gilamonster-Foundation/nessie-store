@@ -206,6 +206,9 @@ impl Volume {
                 None => repo.rewrite_commit(&stack.working_copy).await,
             }
             .set_description(description)
+            // Authored when it is finished. The working copy it grew in was
+            // made at the last finish, or when the workspace was opened.
+            .set_author(self.author(id))
             .write()
             .await
             .map_err(backend)?;
