@@ -100,7 +100,10 @@ enum IdentityCmd {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            // jj-lib logs every lock it takes at info, two lines per volume
+            // operation. They say nothing an operator can act on.
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,jj_local_util=warn")),
         )
         .init();
 
@@ -207,6 +210,14 @@ async fn serve(config_path: &std::path::Path, no_tls: bool) -> anyhow::Result<()
             nessie_store::faces::spawn_s3(sc, backend, faces.node.clone(), face_tls)?;
         }
     }
+
+    // Versioned volumes behind the SSH face. Held until the process exits: a
+    // volume's saves are on disk in its spool the moment a write returns, so
+    // there is nothing to flush that a restart would lose.
+    let _nefs = match nessie_store::nefs::plan(&cfg)? {
+        Some(plan) => Some(nessie_store::nefs::start(plan).await?),
+        None => None,
+    };
 
     let listen = cfg.listen;
     let tls_dir = cfg.tls_dir();

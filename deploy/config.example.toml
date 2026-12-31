@@ -116,3 +116,24 @@ path = "/var/lib/nessie-store/cas"
 # Honour agent-mesh revocation (`amesh revocation export`). Unset = nothing is checked.
 # A configured log that is missing or older than the last seen refuses everyone.
 # revocation_log = "/etc/nessie-store/revocation.json"
+
+# Versioned volumes over SSH (SFTP only). Each [[volume]] is a git-backed
+# history under data_dir/volumes/<name>. Every login works in its own workspace
+# of a volume. What it saves is committed after quiet_secs with no write, and a
+# merge loop lands clean changes on the trunk in a line. Mount with stock sshfs:
+#   sshfs -p 2222 <login>@<host>:/notes ~/notes
+# The SSH user name is a GitHub login, and its keys are the ones GitHub
+# publishes for it (<keys_url>/<login>.keys), cached under data_dir/sshd/keys.
+# A login not in `allow` is refused before any key is fetched.
+#
+# [sshd]
+# listen = "0.0.0.0:2222"
+# allow = ["alice", "bob"]
+# quiet_secs = 120
+#
+# [[volume]]
+# name = "notes"
+# trunk = "main"
+# [volume.access]
+# alice = "admin"     # admin, merge and write may change files
+# bob = "read"        # read may only look

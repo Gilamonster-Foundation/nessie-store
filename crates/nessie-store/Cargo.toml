@@ -34,6 +34,10 @@ daemon = [
     "dep:nessie-reapi",
     "dep:nessie-s3",
     "dep:nessie-mtls",
+    "dep:nessie-repo",
+    "dep:nessie-repo-jj",
+    "dep:nessie-merge",
+    "dep:nessie-sshd",
     "dep:agent-mesh-protocol",
     "dep:tokio",
     "dep:axum",
@@ -76,6 +80,11 @@ nessie-reapi = { path = "../nessie-reapi", version = "0.4.4", optional = true }
 nessie-s3 = { path = "../nessie-s3", version = "0.4.4", optional = true }
 # Mesh-key mTLS: `nessie-store identity issue` is a thin CLI over it.
 nessie-mtls = { path = "../nessie-mtls", version = "0.4.4", optional = true }
+# Versioned volumes and the SSH face that serves them (`[[volume]]`, `[sshd]`).
+nessie-repo = { path = "../nessie-repo", version = "0.4.4", optional = true }
+nessie-repo-jj = { path = "../nessie-repo-jj", version = "0.4.4", optional = true }
+nessie-merge = { path = "../nessie-merge", version = "0.4.4", optional = true }
+nessie-sshd = { path = "../nessie-sshd", version = "0.4.4", optional = true }
 agent-mesh-protocol = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
@@ -112,6 +121,11 @@ anyhow = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# A real SSH client, for the end-to-end test of the SSH face.
+russh = { workspace = true }
+russh-sftp = { workspace = true }
+# The RNG line russh's key generator takes. `rand` 0.8 above stays for the older tests.
+rand010 = { version = "0.10", package = "rand" }
 hyper-util = "0.1"
 rustls = { workspace = true }
 http = { workspace = true }

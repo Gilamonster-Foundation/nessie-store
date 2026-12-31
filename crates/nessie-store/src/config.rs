@@ -256,6 +256,102 @@ impl Default for TlsConfig {
     }
 }
 
+/// The `[sshd]` table: an SSH server that serves SFTP and nothing else.
+///
+/// The SSH user name is a GitHub login, and the keys that login may use are the
+/// ones GitHub publishes for it. Each login works in its own workspace of each
+/// volume, and what it saves is committed after a quiet period.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SshdConfig {
+    /// Serve the SSH face. `false` = present-but-off (the config can be staged).
+    pub enabled: bool,
+    /// Address the SSH server binds.
+    pub listen: SocketAddr,
+    /// Logins that may connect at all. A login not listed is refused before
+    /// any key is fetched.
+    pub allow: Vec<String>,
+    /// Seconds with no write after which a workspace's saves are committed.
+    pub quiet_secs: u64,
+    /// Where a login's public keys are fetched: `<keys_url>/<login>.keys`.
+    pub keys_url: String,
+    /// Seconds between maintenance passes, which prune each volume's operation
+    /// log and reclaim storage.
+    pub maintain_secs: u64,
+}
+
+impl Default for SshdConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            listen: "0.0.0.0:2222"
+                .parse()
+                .expect("valid default sshd listen addr"),
+            allow: Vec::new(),
+            quiet_secs: 120,
+            keys_url: "https://github.com".to_string(),
+            maintain_secs: 60 * 60,
+        }
+    }
+}
+
+/// One `[[volume]]` table: a versioned volume.
+///
+/// Every key of the design is accepted, so a configuration written for a later
+/// version is refused by name at startup and never half-applied. This version
+/// serves `kind = "repo"`, `backend = "git"`, `land = "trunk"`,
+/// `commit = "auto"` and `mode = "normal"`, with no `bridge`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeConfig {
+    /// The name clients see under `/`.
+    pub name: String,
+    /// What the volume is.
+    #[serde(default = "default_volume_kind")]
+    pub kind: String,
+    /// What stores its history.
+    #[serde(default = "default_volume_backend")]
+    pub backend: String,
+    /// The branch finished changes land on.
+    #[serde(default = "default_volume_trunk")]
+    pub trunk: String,
+    /// Where finished changes go: `trunk`, `client` or `review`.
+    #[serde(default = "default_volume_land")]
+    pub land: String,
+    /// When saves become a commit: `auto`, `on-close` or `explicit`.
+    #[serde(default = "default_volume_commit")]
+    pub commit: String,
+    /// `normal` or `append-only`.
+    #[serde(default = "default_volume_mode")]
+    pub mode: String,
+    /// A git remote to mirror the trunk to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<String>,
+    /// Who may use the volume: login to role (`read`, `write`, `merge` or
+    /// `admin`). A login with no entry does not see the volume.
+    #[serde(default)]
+    pub access: std::collections::BTreeMap<String, toml::Value>,
+}
+
+fn default_volume_kind() -> String {
+    "repo".to_string()
+}
+fn default_volume_backend() -> String {
+    "git".to_string()
+}
+fn default_volume_trunk() -> String {
+    "main".to_string()
+}
+fn default_volume_land() -> String {
+    "trunk".to_string()
+}
+fn default_volume_commit() -> String {
+    "auto".to_string()
+}
+fn default_volume_mode() -> String {
+    "normal".to_string()
+}
+
 /// Top-level daemon configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -316,6 +412,15 @@ pub struct Config {
     /// Optional `[tls]` table (mTLS trust). Absent = defaults.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<TlsConfig>,
+
+    /// Optional `[sshd]` table: the SSH face that serves every `[[volume]]`
+    /// over SFTP. Absent = no SSH server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sshd: Option<SshdConfig>,
+
+    /// The `[[volume]]` tables: versioned volumes, each with its own history.
+    #[serde(rename = "volume", skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<VolumeConfig>,
 }
 
 impl Default for Config {
@@ -343,6 +448,8 @@ impl Default for Config {
             reapi: None,
             s3: None,
             tls: None,
+            sshd: None,
+            volumes: Vec::new(),
         }
     }
 }
@@ -383,6 +490,20 @@ impl Config {
                 s3.secret_key = sk;
             }
         }
+    }
+
+    /// Directory holding one volume's history (`data_dir/volumes/<name>`): a
+    /// bare git repository and the workspace state beside it.
+    #[must_use]
+    pub fn volume_dir(&self, name: &str) -> PathBuf {
+        self.data_dir.join("volumes").join(name)
+    }
+
+    /// Directory holding the SSH face's state (`data_dir/sshd`): its host key,
+    /// the cached login keys and the spools.
+    #[must_use]
+    pub fn sshd_dir(&self) -> PathBuf {
+        self.data_dir.join("sshd")
     }
 
     /// Directory holding the TLS cert/key (`data_dir/tls`).

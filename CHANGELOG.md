@@ -44,6 +44,13 @@ All notable changes to nessie-store are documented here. The format follows
   flushes and finishes changes after a quiet period, and closes the files of a connection that drops. At start it
   reopens every spool an earlier run left on disk, so a save from before a restart is committed without waiting
   for its login to return. Not wired into the daemon yet.
+- **`[sshd]` and `[[volume]]`: versioned volumes over SFTP, in the daemon.** Each `[[volume]]` is a git-backed
+  history under `data_dir/volumes/<name>` with its own merge loop. The `[sshd]` face serves them all: the SSH
+  user name is a GitHub login, each login works in its own workspace, its saves are committed after `quiet_secs`
+  with no write, and clean changes land on the trunk as one commit each, authored by the login. A stock `sshfs`
+  mounts it. `land = "client"` and `"review"`, `commit` other than `"auto"`, `mode = "append-only"`, `bridge`,
+  `backend = "cas"` and per-login access tables are refused at startup by name. One process per volume
+  directory: two writers on one volume diverge.
 
 ### Changed
 - **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
