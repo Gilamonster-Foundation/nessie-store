@@ -1,0 +1,19 @@
+[package]
+name = "nessie-workspace"
+description = "A file-system view of one nessie-store workspace: the repository's working copy under a local spool, flushed in batches."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }
+ignore = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.4.4" }
+tempfile = "3"

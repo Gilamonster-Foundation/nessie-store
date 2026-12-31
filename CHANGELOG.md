@@ -18,6 +18,13 @@ All notable changes to nessie-store are documented here. The format follows
   contested file. A conflicted change is reported and left for its owner, and blocks nobody. A workspace whose
   storage fails is reported once and skipped. The loop wakes on a channel, and a maintenance wake prunes the
   operation log. `land = "trunk"` is the only policy served: `client` and `review` are refused by name.
+- **`nessie-workspace`: a file-system view of one workspace.** A `Mount` maps the calls a file server receives
+  (`open`, `read`, `write`, `rename`, `remove`, `mkdir`, `symlink`, `set_attrs`) onto a `Repo`. Writes land in a
+  local spool directory and return. A flush folds the spool into the working copy with one `Repo::apply`, and a
+  quiet period with no writes ends in a flush and a `Repo::finish`. An editor's "write a temporary file, rename it
+  over the target" save costs the repository nothing until the flush. Editor and desktop debris and anything a
+  `.gitignore` excludes stays in the spool and is never committed. A new mount over an existing spool carries on
+  where the old one stopped.
 
 ### Changed
 - **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
