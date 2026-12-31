@@ -1,0 +1,19 @@
+[package]
+name = "nessie-repo-jj"
+description = "Git-backed Repo for nessie-store volumes: jj-lib history over a bare git repository."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }
+jj-lib = { workspace = true }
+pollster = { workspace = true }
+futures = { workspace = true }
+
+[dev-dependencies]
+nessie-repo-conformance = { path = "../nessie-repo-conformance", version = "0.4.4" }

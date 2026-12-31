@@ -13,6 +13,13 @@ All notable changes to nessie-store are documented here. The format follows
   in the commit and blocks nobody. Every change is one entry in an operation log. No implementation that stores
   anything yet: `nessie-repo-mem` is the in-memory reference, and `nessie-repo-conformance` is the suite every
   implementation must pass.
+- **`nessie-repo-jj`: the git-backed volume history.** `JjRepo` implements `Repo` with `jj-lib` 0.48.0 over a
+  bare git repository. A volume is one directory: `git`, which any git tool can read, and `jj`, which holds the
+  workspaces and the operation log. The trunk is the only branch in git. It moves only when a change lands, by
+  compare-and-swap on the git reference, so each landing is one commit authored by its login and committed by
+  the server. Workspaces have no checkout on disk. Conflicts are stored in the commit, and merging is jj's, so
+  edits to different lines of one file combine. One writer thread per volume serializes callers. `prune` needs
+  the `git` executable, for `git gc`.
 - **`nessie-merge`: the landing loop for a volume.** One pass rebases every workspace onto the trunk and lands each
   finished change that is clean, one at a time, so the trunk stays a line. The change finished first wins a
   contested file. A conflicted change is reported and left for its owner, and blocks nobody. A workspace whose

@@ -25,6 +25,7 @@ members = [
     "crates/nessie-repo",
     "crates/nessie-repo-conformance",
     "crates/nessie-repo-mem",
+    "crates/nessie-repo-jj",
     "crates/nessie-merge",
     "crates/nessie-workspace",
 
@@ -78,6 +79,14 @@ byteorder = "1.4"
 filetime = "0.2"
 num-derive = "0.4"
 num-traits = "0.2"
+
+# Volume history (nessie-repo-jj). The jj-lib pin is exact on purpose: its API
+# changes between minor releases and its on-disk formats follow it. nessie-repo-jj
+# is the only crate allowed to depend on it (scripts/check-jj-boundary.sh), so
+# an upgrade touches one crate. pollster drives jj-lib's futures, which are not
+# `Send`, on that crate's one writer thread.
+jj-lib = "=0.48.0"
+pollster = "0.4"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

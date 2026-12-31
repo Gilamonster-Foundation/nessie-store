@@ -1,0 +1,277 @@
+//! Workspaces and the trunk: where a workspace stands, and the steps that
+//! move it. Each step either commits one operation or returns before starting
+//! a transaction.
+
+use crate::edit::{self, Staged};
+use crate::tree;
+use crate::volume::{
+    Result, Volume, backend, bookmark, commit_id, commit_ref, first_parent, workspace_name,
+};
+use jj_lib::backend::CommitId;
+use jj_lib::commit::Commit;
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_store::RefTarget;
+use jj_lib::ref_name::RefName;
+use jj_lib::repo::Repo as _;
+use jj_lib::rewrite::rebase_commit;
+use nessie_repo::{CommitInfo, LandOutcome, RepoError, Workspace, WorkspaceId};
+
+/// Where one workspace stands, read from the commit graph. Nothing else
+/// records it.
+struct Stack {
+    working_copy: Commit,
+    /// The working copy's parent: the pending change, or the base when
+    /// nothing is pending.
+    parent: Commit,
+    /// Whether `parent` is on the trunk. A parent that is not is pending.
+    parent_landed: bool,
+}
+
+impl Stack {
+    fn pending(&self) -> Option<&Commit> {
+        (!self.parent_landed).then_some(&self.parent)
+    }
+
+    /// The trunk commit the workspace's changes sit on.
+    fn base(&self) -> Result<&CommitId> {
+        match self.pending() {
+            Some(pending) => first_parent(pending),
+            None => Ok(self.parent.id()),
+        }
+    }
+}
+
+impl Volume {
+    /// The workspace's working-copy commit.
+    pub(crate) async fn working_copy(&self, id: &WorkspaceId) -> Result<Commit> {
+        let commit = self
+            .repo
+            .view()
+            .get_wc_commit_id(&workspace_name(id))
+            .ok_or_else(|| RepoError::UnknownWorkspace(id.clone()))?;
+        let store = self.repo.store();
+        store.get_commit_async(commit).await.map_err(backend)
+    }
+
+    async fn stack(&self, id: &WorkspaceId) -> Result<Stack> {
+        let working_copy = self.working_copy(id).await?;
+        let store = self.repo.store();
+        let parent = store
+            .get_commit_async(first_parent(&working_copy)?)
+            .await
+            .map_err(backend)?;
+        let parent_landed = self
+            .repo
+            .index()
+            .is_ancestor(parent.id(), &self.trunk()?)
+            .await
+            .map_err(backend)?;
+        Ok(Stack {
+            working_copy,
+            parent,
+            parent_landed,
+        })
+    }
+
+    async fn describe(&self, id: &WorkspaceId) -> Result<Workspace> {
+        let stack = self.stack(id).await?;
+        Ok(Workspace {
+            id: id.clone(),
+            base: commit_id(stack.base()?),
+            pending: stack.pending().map(commit_ref),
+            working_copy: commit_ref(&stack.working_copy),
+            conflicts: tree::conflicts(&stack.working_copy.tree()).await?,
+        })
+    }
+
+    pub(crate) async fn workspaces(&self) -> Result<Vec<Workspace>> {
+        let mut ids = Vec::new();
+        for name in self.repo.view().wc_commit_ids().keys() {
+            let id = name
+                .as_str()
+                .split_once('/')
+                .and_then(|(login, name)| WorkspaceId::new(login, name).ok())
+                .ok_or_else(|| {
+                    RepoError::Backend(format!("{:?} is not a workspace name", name.as_str()))
+                })?;
+            ids.push(id);
+        }
+        // jj orders by the joined name, the contract by login and then name.
+        ids.sort();
+        let mut workspaces = Vec::with_capacity(ids.len());
+        for id in &ids {
+            workspaces.push(self.describe(id).await?);
+        }
+        Ok(workspaces)
+    }
+
+    pub(crate) async fn trunk_log(&self, limit: usize) -> Result<Vec<CommitInfo>> {
+        let store = self.repo.store().clone();
+        let root = store.root_commit_id();
+        let mut log = Vec::new();
+        let mut next = self.trunk()?;
+        while log.len() < limit && next != *root {
+            let commit = store.get_commit_async(&next).await.map_err(backend)?;
+            // jj gives the first commit its own root commit as a parent. Git
+            // has no such commit and neither does the contract.
+            let parents: Vec<_> = commit
+                .parent_ids()
+                .iter()
+                .filter(|parent| *parent != root)
+                .map(commit_id)
+                .collect();
+            let reference = commit_ref(&commit);
+            log.push(CommitInfo {
+                id: reference.commit,
+                change: reference.change,
+                // Only the first commit is the volume's own.
+                author: match parents.is_empty() {
+                    true => String::new(),
+                    false => commit.author().name.clone(),
+                },
+                description: commit.description().to_owned(),
+                parents,
+            });
+            next = first_parent(&commit)?.clone();
+        }
+        Ok(log)
+    }
+
+    pub(crate) async fn open_workspace(&mut self, id: &WorkspaceId) -> Result<Workspace> {
+        let name = workspace_name(id);
+        if self.repo.view().get_wc_commit_id(&name).is_none() {
+            let store = self.repo.store().clone();
+            let trunk = store
+                .get_commit_async(&self.trunk()?)
+                .await
+                .map_err(backend)?;
+            let mut tx = self.repo.start_transaction();
+            let repo = tx.repo_mut();
+            let working_copy = repo
+                .new_commit(vec![trunk.id().clone()], trunk.tree())
+                .set_author(self.author(id))
+                .write()
+                .await
+                .map_err(backend)?;
+            let target = working_copy.id().clone();
+            repo.set_wc_commit(name, target.clone()).map_err(backend)?;
+            repo.set_local_bookmark_target(RefName::new(&bookmark(id)), RefTarget::normal(target));
+            self.commit(tx, format!("open workspace {id}")).await?;
+        }
+        self.describe(id).await
+    }
+
+    pub(crate) async fn apply(
+        &mut self,
+        id: &WorkspaceId,
+        edits: Vec<Staged>,
+    ) -> Result<Workspace> {
+        let working_copy = self.working_copy(id).await?;
+        let mut tree = working_copy.tree();
+        for staged in edits {
+            tree = edit::apply(tree, staged).await?;
+        }
+        // An edit over a conflicted path leaves that path the same on every
+        // side. Resolving folds such sides away, so that a tree with no
+        // conflict left is stored as a plain tree.
+        let tree = tree.resolve().await.map_err(backend)?;
+        if tree.tree_ids() != working_copy.tree_ids() {
+            let mut tx = self.repo.start_transaction();
+            let repo = tx.repo_mut();
+            let rewrite = repo.rewrite_commit(&working_copy).await.set_tree(tree);
+            rewrite.write().await.map_err(backend)?;
+            repo.rebase_descendants().await.map_err(backend)?;
+            self.commit(tx, format!("save {id}")).await?;
+        }
+        self.describe(id).await
+    }
+
+    pub(crate) async fn finish(
+        &mut self,
+        id: &WorkspaceId,
+        description: &str,
+    ) -> Result<Workspace> {
+        let stack = self.stack(id).await?;
+        if stack.working_copy.tree_ids() != stack.parent.tree_ids() {
+            let mut tx = self.repo.start_transaction();
+            let repo = tx.repo_mut();
+            let sealed = match stack.pending() {
+                // Fold: the pending change takes the working copy's content.
+                // The working copy sits on top of it, so its tree holds both.
+                Some(pending) => {
+                    let rewrite = repo.rewrite_commit(pending).await;
+                    rewrite.set_tree(stack.working_copy.tree())
+                }
+                None => repo.rewrite_commit(&stack.working_copy).await,
+            }
+            .set_description(description)
+            .write()
+            .await
+            .map_err(backend)?;
+            let fresh = repo
+                .new_commit(vec![sealed.id().clone()], sealed.tree())
+                .set_author(self.author(id))
+                .write()
+                .await
+                .map_err(backend)?;
+            let target = fresh.id().clone();
+            repo.set_wc_commit(workspace_name(id), target.clone())
+                .map_err(backend)?;
+            repo.set_local_bookmark_target(RefName::new(&bookmark(id)), RefTarget::normal(target));
+            if stack.pending().is_some() {
+                // The old working copy is folded in. Nothing names it by now,
+                // so abandoning it only keeps it from being carried along.
+                repo.record_abandoned_commit(&stack.working_copy);
+            }
+            repo.rebase_descendants().await.map_err(backend)?;
+            self.commit(tx, format!("finish {id}: {description}"))
+                .await?;
+        }
+        self.describe(id).await
+    }
+
+    pub(crate) async fn rebase(&mut self, id: &WorkspaceId) -> Result<Workspace> {
+        let stack = self.stack(id).await?;
+        let trunk = self.trunk()?;
+        if *stack.base()? != trunk {
+            let oldest = stack.pending().unwrap_or(&stack.working_copy).clone();
+            let mut tx = self.repo.start_transaction();
+            let repo = tx.repo_mut();
+            rebase_commit(repo, oldest, vec![trunk])
+                .await
+                .map_err(backend)?;
+            // Carries the working copy along when the pending change moved,
+            // and moves the workspace and its bookmark to the new commits.
+            repo.rebase_descendants().await.map_err(backend)?;
+            self.commit(tx, format!("rebase {id}")).await?;
+        }
+        self.describe(id).await
+    }
+
+    pub(crate) async fn land(
+        &mut self,
+        id: &WorkspaceId,
+        expected_trunk: &nessie_repo::CommitId,
+    ) -> Result<LandOutcome> {
+        let stack = self.stack(id).await?;
+        let Some(pending) = stack.pending() else {
+            return Ok(LandOutcome::NothingToLand);
+        };
+        let trunk = self.trunk()?;
+        if expected_trunk.as_bytes() != trunk.as_bytes() {
+            return Ok(LandOutcome::TrunkMoved {
+                trunk: commit_id(&trunk),
+            });
+        }
+        if *stack.base()? != trunk {
+            return Ok(LandOutcome::NotFastForward);
+        }
+        if pending.has_conflict() {
+            return Ok(LandOutcome::Conflicted);
+        }
+        self.move_trunk(pending.id(), format!("land {id}")).await?;
+        Ok(LandOutcome::Landed {
+            trunk: commit_id(pending.id()),
+        })
+    }
+}
