@@ -1,0 +1,130 @@
+//! One round of the merge loop.
+
+use nessie_repo::{CommitId, LandOutcome, Repo, RepoError, WorkspaceId};
+
+/// One change that reached the trunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    /// The workspace it came from.
+    pub workspace: WorkspaceId,
+    /// The trunk after it landed, which is the landed commit.
+    pub trunk: CommitId,
+}
+
+/// A workspace the pass could not serve because its storage failed.
+#[derive(Debug)]
+pub struct Failure {
+    /// The workspace.
+    pub workspace: WorkspaceId,
+    /// What went wrong.
+    pub error: RepoError,
+}
+
+/// What one [`pass`] did.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// Changes that landed, in the order they landed.
+    pub landed: Vec<Landing>,
+    /// Workspaces whose pending change holds a conflict and waits for a fix.
+    pub conflicted: Vec<WorkspaceId>,
+    /// Workspaces that failed. The pass carried on without them.
+    pub failed: Vec<Failure>,
+}
+
+impl Report {
+    /// Whether the pass changed nothing and found nothing to report.
+    #[must_use]
+    pub fn is_quiet(&self) -> bool {
+        self.landed.is_empty() && self.conflicted.is_empty() && self.failed.is_empty()
+    }
+}
+
+/// What became of one workspace in one round.
+enum Step {
+    /// Nothing to land, or nothing more to do.
+    Settled,
+    /// It landed, so the trunk moved and the others need another round.
+    Landed(CommitId),
+    /// Its pending change is conflicted.
+    Conflicted,
+}
+
+/// Rebase one workspace onto the trunk and land its pending change if it is clean.
+fn step(repo: &dyn Repo, id: &WorkspaceId) -> Result<Step, RepoError> {
+    let trunk = repo.trunk()?;
+    // A rebase of a workspace already on the trunk changes nothing and logs
+    // nothing, so there is no need to check first.
+    let workspace = repo.rebase(id)?;
+    if workspace.pending.is_none() {
+        return Ok(Step::Settled);
+    }
+    Ok(match repo.land(id, &trunk)? {
+        LandOutcome::Landed { trunk } => Step::Landed(trunk),
+        LandOutcome::Conflicted => Step::Conflicted,
+        // Someone else moved the trunk between the read and the land. The
+        // caller's next round picks this workspace up again.
+        LandOutcome::NothingToLand
+        | LandOutcome::TrunkMoved { .. }
+        | LandOutcome::NotFastForward => Step::Settled,
+    })
+}
+
+/// Bring every workspace onto the trunk and land every finished change that is
+/// clean, one at a time.
+///
+/// Workspaces named in `first` are served first, in that order, so that the
+/// change finished earliest wins when two of them touch the same file. The
+/// rest follow in id order. After a landing the others are rebased onto it and
+/// tried again, so one pass leaves nothing behind that could have landed.
+///
+/// A pass over a volume where nothing can move changes nothing and logs nothing.
+///
+/// # Errors
+///
+/// [`RepoError`] only if the volume cannot list its workspaces. A failure
+/// inside one workspace goes into [`Report::failed`] and the pass continues.
+pub fn pass(repo: &dyn Repo, first: &[WorkspaceId]) -> Result<Report, RepoError> {
+    let mut report = Report::default();
+    let mut settled: Vec<WorkspaceId> = Vec::new();
+    // Each round lands at least one change or ends the pass, and a workspace
+    // has at most one change to land, so this bound is never reached. It is a
+    // guard against a hang, not a limit on the work.
+    let rounds = repo.workspaces()?.len() + 1;
+    for _ in 0..rounds {
+        let mut workspaces = repo.workspaces()?;
+        workspaces.retain(|w| !settled.contains(&w.id));
+        workspaces.sort_by_key(|w| {
+            first
+                .iter()
+                .position(|id| *id == w.id)
+                .unwrap_or(usize::MAX)
+        });
+        let mut moved = false;
+        for workspace in &workspaces {
+            match step(repo, &workspace.id) {
+                Ok(Step::Settled) => {}
+                Ok(Step::Landed(trunk)) => {
+                    moved = true;
+                    let workspace = workspace.id.clone();
+                    report.landed.push(Landing { workspace, trunk });
+                }
+                Ok(Step::Conflicted) => {
+                    if !report.conflicted.contains(&workspace.id) {
+                        report.conflicted.push(workspace.id.clone());
+                    }
+                }
+                Err(error) => {
+                    // Leave it out of later rounds: one broken workspace must
+                    // not be retried in a loop while the others wait.
+                    settled.push(workspace.id.clone());
+                    let workspace = workspace.id.clone();
+                    report.failed.push(Failure { workspace, error });
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    Ok(report)
+}

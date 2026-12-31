@@ -98,6 +98,7 @@ cannot silently drift out of sync.
 | `nessie-repo` | volume history contract: workspaces, a linear trunk, recorded conflicts, an operation log (no impls) |
 | `nessie-repo-conformance` | conformance suite for the `Repo` contract |
 | `nessie-repo-mem` | in-memory reference `Repo` |
+| `nessie-merge` | landing loop: keeps workspaces on the trunk, lands clean changes in a line, prunes the log |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:

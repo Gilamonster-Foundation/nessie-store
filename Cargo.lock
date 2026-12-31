@@ -2052,6 +2052,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nessie-merge"
+version = "0.4.4"
+dependencies = [
+ "nessie-repo",
+ "nessie-repo-mem",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "nessie-mtls"
 version = "0.4.4"
 dependencies = [

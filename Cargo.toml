@@ -25,6 +25,7 @@ members = [
     "crates/nessie-repo",
     "crates/nessie-repo-conformance",
     "crates/nessie-repo-mem",
+    "crates/nessie-merge",
 
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",
