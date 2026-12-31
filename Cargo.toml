@@ -28,6 +28,7 @@ members = [
     "crates/nessie-repo-jj",
     "crates/nessie-merge",
     "crates/nessie-workspace",
+    "crates/nessie-sshd",
 
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",
@@ -127,6 +128,11 @@ protoc-bin-vendored = "3"
 # 1.96. The workspace MSRV above is higher: jj-lib 0.48.0, the pinned library
 # behind the git-backed volume history, needs 1.97.1.
 s3s = "0.16"
+
+# SSH server (nessie-sshd, the SFTP face). Exact pin: the handler traits change between minor releases.
+russh = "=0.67.1"
+# SFTP subsystem over a russh channel. `raw-string` keeps path bytes as sent, so a non-UTF-8 name is refused, not mangled.
+russh-sftp = { version = "=4.0.0", features = ["raw-string"] }
 
 # .gitignore matching with git's semantics, for the files a workspace never commits.
 ignore = "0.4"

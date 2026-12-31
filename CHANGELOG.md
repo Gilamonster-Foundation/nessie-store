@@ -35,6 +35,15 @@ All notable changes to nessie-store are documented here. The format follows
   over the target" save costs the repository nothing until the flush. Editor and desktop debris and anything a
   `.gitignore` excludes stays in the spool and is never committed. A new mount over an existing spool carries on
   where the old one stopped.
+- **`nessie-sshd`: an SSH server that serves SFTP only, over volume workspaces.** `/` lists the volumes a login has
+  a role on and `/<volume>/...` is that login's workspace, served through a `Mount`. Logins are public keys only:
+  the login must be on an allowlist, and its keys come from a `KeySource` (`GitHubKeys` reads
+  `https://github.com/<login>.keys`), cached under the data directory so a source that is down locks nobody out.
+  A shell, a command, a forwarded port and every other subsystem are refused with a reply. A read role cannot
+  change anything, and a volume without a role does not exist for that login. The server ticks every mount, which
+  flushes and finishes changes after a quiet period, and closes the files of a connection that drops. At start it
+  reopens every spool an earlier run left on disk, so a save from before a restart is committed without waiting
+  for its login to return. Not wired into the daemon yet.
 
 ### Changed
 - **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
