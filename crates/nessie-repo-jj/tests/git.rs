@@ -258,3 +258,50 @@ fn pruning_lets_git_drop_the_commits_nothing_leads_to() {
     );
     assert_eq!(git(&git_dir, &["symbolic-ref", "HEAD"]), "refs/heads/main");
 }
+
+/// Regression: `trunk_log` reported an empty author for every commit with no
+/// parent, taking it for the volume's own first commit. A history that git
+/// brought in starts with somebody's commit.
+#[test]
+fn a_history_git_brought_in_keeps_its_authors() {
+    if !have_git("a_history_git_brought_in_keeps_its_authors") {
+        return;
+    }
+    let dir = TempDir::new("git-import");
+    let (source, volume) = (dir.path().join("source"), dir.path().join("volume"));
+    std::fs::create_dir_all(&source).expect("mkdir");
+    git(&source, &["init", "--quiet", "--initial-branch=main"]);
+    let carol = [
+        "-c",
+        "user.name=Carol",
+        "-c",
+        "user.email=carol@example.com",
+    ];
+    git(
+        &source,
+        &[
+            &carol[..],
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        ]
+        .concat(),
+    );
+
+    drop(JjRepo::init(&volume, JjConfig::default()).expect("init"));
+    let from = source.display().to_string();
+    git(
+        &volume.join("git"),
+        &[
+            "fetch",
+            "--quiet",
+            &from,
+            "+refs/heads/main:refs/heads/main",
+        ],
+    );
+    let repo = JjRepo::open(&volume, JjConfig::default()).expect("open");
+    let log = repo.trunk_log(usize::MAX).expect("log");
+    let told: Vec<(&str, &str)> = log
+        .iter()
+        .map(|c| (c.author.as_str(), c.description.trim()))
+        .collect();
+    assert_eq!(told, [("Carol", "first")]);
+}

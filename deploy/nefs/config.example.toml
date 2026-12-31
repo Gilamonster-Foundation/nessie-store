@@ -1,0 +1,23 @@
+# nessie-store serving versioned volumes over SSH (SFTP only), and nothing on ZFS.
+# See README.md in this directory.
+
+data_dir = "/data"
+# The ONTAP REST face still starts. With the in-memory backend it needs no ZFS
+# and no privilege, and holds nothing.
+backend = "mem"
+listen = "127.0.0.1:8443"
+
+[sshd]
+listen = "0.0.0.0:2222"
+# GitHub logins that may connect. A login not listed is refused before its keys
+# are fetched.
+allow = ["alice", "bob"]
+# A save is committed after this many seconds with no write.
+quiet_secs = 120
+
+[[volume]]
+name = "notes"
+trunk = "main"
+[volume.access]
+alice = "admin"     # admin, merge and write may change files
+bob = "read"        # read may only look

@@ -304,6 +304,12 @@ impl Volume {
         self.commit(tx, description).await
     }
 
+    /// Whether `signature` is the server's own identity.
+    pub(crate) fn is_server(&self, signature: &Signature) -> bool {
+        signature.name == self.config.committer_name
+            && signature.email == self.config.committer_email
+    }
+
     /// The signature a workspace's commits are authored with.
     pub(crate) fn author(&self, id: &WorkspaceId) -> Signature {
         Signature {

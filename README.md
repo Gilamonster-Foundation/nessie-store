@@ -168,6 +168,12 @@ cluster_mgmt_lif = "https://ontap-01.example.com/"
 auth_secret_ref = "vault:secret/ontap/cluster-01/api"
 ```
 
+### Versioned volumes over SSH
+
+A `[[volume]]` with an `[sshd]` table is a folder that stock `sshfs` mounts, where every save
+becomes a git commit under the GitHub login that made it. See
+[deploy/nefs/README.md](deploy/nefs/README.md) and [docs/design/nefs.md](docs/design/nefs.md).
+
 ## Build from source
 
 ```bash
