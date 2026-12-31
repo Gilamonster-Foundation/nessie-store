@@ -14,8 +14,12 @@ CONFIG="${DATA_DIR}/config.toml"
 
 mkdir -p "$DATA_DIR"
 
-# 1. Pool: create a sparse-vdev pool on first run; otherwise import it.
-if ! zpool list -H "$POOL" >/dev/null 2>&1; then
+# 1. Pool: create a sparse-vdev pool on first run; otherwise import it. A config
+# that is already there and does not use the zfs backend needs no pool, so that
+# container runs without --privileged (see deploy/nefs/).
+if [ -f "$CONFIG" ] && ! grep -Eq '^backend *= *"zfs"' "$CONFIG"; then
+    echo "entrypoint: $CONFIG does not use the zfs backend; no pool"
+elif ! zpool list -H "$POOL" >/dev/null 2>&1; then
     if [ ! -f "$VDEV" ]; then
         echo "entrypoint: creating sparse vdev $VDEV ($VDEV_SIZE)"
         truncate -s "$VDEV_SIZE" "$VDEV"

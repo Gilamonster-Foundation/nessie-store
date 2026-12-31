@@ -51,8 +51,19 @@ All notable changes to nessie-store are documented here. The format follows
   mounts it. `land = "client"` and `"review"`, `commit` other than `"auto"`, `mode = "append-only"`, `bridge`,
   `backend = "cas"` and per-login access tables are refused at startup by name. One process per volume
   directory: two writers on one volume diverge.
+- **`nessie-store volume import`: seed a versioned volume from a git repository.** One branch, with its history,
+  one way, once, before the daemon first serves the volume. Git LFS files are served as their pointer files.
+- **`deploy/nefs/` and `docs/design/nefs.md`.** A configuration and a short guide for serving versioned volumes
+  over SSH with no ZFS, and the design with its limits.
+
+### Fixed
+- **`nessie-repo-jj`: the first commit of an imported history keeps its author.** `trunk_log` reported an empty
+  author for any commit with no parent. It now does so only for commits the server itself authored.
 
 ### Changed
+- **The image holds `git` and exposes 2222.** Versioned volumes keep their history in git and their maintenance
+  runs `git gc`. The entrypoint no longer creates a ZFS pool when the configuration it finds does not use the
+  `zfs` backend, so that container runs without `--privileged`.
 - **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
   history will use, needs it. `rust-toolchain.toml` and the Dockerfile's builder image move with it.
 

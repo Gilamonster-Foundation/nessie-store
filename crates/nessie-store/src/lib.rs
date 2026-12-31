@@ -46,6 +46,8 @@ pub mod state;
 #[cfg(feature = "daemon")]
 pub mod tls;
 #[cfg(feature = "daemon")]
+pub mod volume_import;
+#[cfg(feature = "daemon")]
 pub mod volumes;
 
 #[cfg(feature = "daemon")]

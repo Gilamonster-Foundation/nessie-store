@@ -124,8 +124,9 @@ impl Volume {
             log.push(CommitInfo {
                 id: reference.commit,
                 change: reference.change,
-                // Only the first commit is the volume's own.
-                author: match parents.is_empty() {
+                // A commit the server authored is the volume's own, such as
+                // its first. The first commit of an imported history is not.
+                author: match self.is_server(commit.author()) {
                     true => String::new(),
                     false => commit.author().name.clone(),
                 },

@@ -52,6 +52,31 @@ enum Cmd {
         #[command(subcommand)]
         cmd: IdentityCmd,
     },
+    /// Manage the versioned volumes the `[[volume]]` tables list.
+    Volume {
+        #[command(subcommand)]
+        cmd: VolumeCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum VolumeCmd {
+    /// Seed a new volume from a git repository: one branch, with its history.
+    /// One way, once, and only while the daemon is not serving the volume.
+    Import {
+        /// Path to the config file (locates the `[[volume]]` and `data_dir`).
+        #[arg(long, default_value = "nessie-store.toml")]
+        config: PathBuf,
+        /// The `[[volume]]` to create.
+        #[arg(long)]
+        name: String,
+        /// The git repository to import from: a path or a URL.
+        #[arg(long)]
+        from: String,
+        /// The branch of that repository to import.
+        #[arg(long, default_value = "main")]
+        branch: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -100,10 +125,10 @@ enum IdentityCmd {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            // jj-lib logs every lock it takes at info, two lines per volume
-            // operation. They say nothing an operator can act on.
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,jj_local_util=warn")),
+            // jj-lib's crates log every lock and every index they write at
+            // info. They say nothing an operator can act on. A filter target
+            // is a prefix, so `jj_` covers all of them.
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,jj_=warn")),
         )
         .init();
 
@@ -115,6 +140,28 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Serve { config, no_tls } => serve(&config, no_tls).await,
         Cmd::Identity { cmd } => identity(cmd),
+        Cmd::Volume {
+            cmd:
+                VolumeCmd::Import {
+                    config,
+                    name,
+                    from,
+                    branch,
+                },
+        } => {
+            let cfg = Config::load(&config)?;
+            // The import blocks on git and on the volume's writer thread.
+            let imported = tokio::task::spawn_blocking(move || {
+                nessie_store::volume_import::import(&cfg, &name, &from, &branch).map(|i| (name, i))
+            })
+            .await??;
+            let (name, imported) = imported;
+            println!(
+                "imported volume {name}: {} commit(s), trunk {}",
+                imported.commits, imported.trunk
+            );
+            Ok(())
+        }
     }
 }
 
