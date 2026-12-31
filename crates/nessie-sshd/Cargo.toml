@@ -1,0 +1,27 @@
+[package]
+name = "nessie-sshd"
+description = "An SSH server that serves SFTP only, over the workspaces of nessie-store volumes. Logins are public keys fetched per login and cached."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }
+nessie-workspace = { path = "../nessie-workspace", version = "0.4.4" }
+russh = { workspace = true }
+russh-sftp = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+bytes = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+# The host key generator needs a cryptographic RNG of the rand_core line russh's key types take.
+rand = "0.10"
+
+[dev-dependencies]
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.4.4" }
+tempfile = "3"

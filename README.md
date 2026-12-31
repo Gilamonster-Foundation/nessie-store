@@ -101,6 +101,7 @@ cannot silently drift out of sync.
 | `nessie-repo-jj` | git-backed `Repo`: `jj-lib` history over a bare git repository |
 | `nessie-merge` | landing loop: keeps workspaces on the trunk, lands clean changes in a line, prunes the log |
 | `nessie-workspace` | file-system view of one workspace: the working copy under a local spool, flushed in batches |
+| `nessie-sshd` | SSH server that serves SFTP only over volume workspaces: public-key logins, keys fetched per login and cached |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:
