@@ -59,6 +59,8 @@ All notable changes to nessie-store are documented here. The format follows
 ### Fixed
 - **`nessie-repo-jj`: the first commit of an imported history keeps its author.** `trunk_log` reported an empty
   author for any commit with no parent. It now does so only for commits the server itself authored.
+- **`nessie-repo-jj`: a change is authored when it is finished.** Its author date was the time the workspace
+  was opened or last finished, so `git log` could show a save under a date days before it was made.
 
 ### Changed
 - **The image holds `git` and exposes 2222.** Versioned volumes keep their history in git and their maintenance
