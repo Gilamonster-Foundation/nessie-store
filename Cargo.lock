@@ -2142,6 +2142,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nessie-repo-mem"
+version = "0.4.4"
+dependencies = [
+ "nessie-repo",
+ "nessie-repo-conformance",
+]
+
+[[package]]
 name = "nessie-s3"
 version = "0.4.4"
 dependencies = [
