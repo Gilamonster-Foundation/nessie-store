@@ -3,8 +3,9 @@
 # Run `just` (no args) to list recipes. Aligned with the workspace conventions.
 #
 # PIPELINE PARITY: `ci-check` (and `check`) run the same fmt/clippy/test steps as
-# .github/workflows/ci.yml and .githooks/pre-push. When editing the CI pipeline,
-# update these recipes AND the hook to match (workspace rule: Push Hook Governance).
+# .github/workflows/ci.yml and .githooks/pre-push, and the same jj-lib boundary
+# check. When editing the CI pipeline, update these recipes AND the hook to match
+# (workspace rule: Push Hook Governance).
 
 # Default: list available recipes.
 default:
@@ -12,7 +13,7 @@ default:
 
 # Full lock-step check that mirrors CI (run before pushing). `check` formats in
 # place; `ci-check` asserts formatting (exact CI parity, no in-place changes).
-check: rust-check py-check doc-check
+check: rust-check py-check doc-check boundary-check
     @echo "✓ all checks passed"
 
 # Exact CI/hook parity — fails on unformatted code rather than reformatting.
@@ -22,11 +23,18 @@ ci-check:
     cargo test --workspace --locked
     @just py-check
     @just doc-check
+    @just boundary-check
 
 # Documentation-drift guard — the README crate inventory must match crates/.
 # Also run by the pre-push hook (and, once added, the ci.yml `docs-drift` job).
 doc-check:
     bash scripts/check-doc-drift.sh
+
+# jj-lib boundary guard — only nessie-repo-jj may depend on jj-lib, and none of
+# its public items may name a jj-lib type. Also run by the pre-push hook and the
+# ci.yml lint job.
+boundary-check:
+    bash scripts/check-jj-boundary.sh
 
 # Rust side — fmt + clippy + tests on the workspace.
 rust-check:
