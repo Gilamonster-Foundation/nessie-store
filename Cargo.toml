@@ -21,6 +21,11 @@ members = [
     "crates/nessie-s3",
     "crates/nessie-mtls",
 
+    # Volume history — workspaces, a linear trunk, recorded conflicts:
+    "crates/nessie-repo",
+    "crates/nessie-repo-conformance",
+    "crates/nessie-repo-mem",
+
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",
     "crates/nessie-store",

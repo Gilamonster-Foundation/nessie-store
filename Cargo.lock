@@ -2128,6 +2128,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nessie-repo"
+version = "0.4.4"
+dependencies = [
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "nessie-repo-conformance"
+version = "0.4.4"
+dependencies = [
+ "nessie-repo",
+]
+
+[[package]]
+name = "nessie-repo-mem"
+version = "0.4.4"
+dependencies = [
+ "nessie-repo",
+ "nessie-repo-conformance",
+]
+
+[[package]]
 name = "nessie-s3"
 version = "0.4.4"
 dependencies = [

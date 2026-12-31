@@ -1,0 +1,13 @@
+[package]
+name = "nessie-repo"
+description = "The repository contract for nessie-store volumes: workspaces, a linear trunk, recorded conflicts and an operation log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }

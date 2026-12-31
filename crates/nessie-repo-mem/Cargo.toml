@@ -1,0 +1,16 @@
+[package]
+name = "nessie-repo-mem"
+description = "In-memory reference Repo for nessie-store (passes full conformance; nothing is stored)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }
+
+[dev-dependencies]
+nessie-repo-conformance = { path = "../nessie-repo-conformance", version = "0.4.4" }

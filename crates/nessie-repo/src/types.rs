@@ -1,0 +1,174 @@
+//! The values a [`Repo`](crate::Repo) takes and returns.
+
+use crate::ids::{ChangeId, CommitId, OperationId};
+use crate::path::{RepoPath, WorkspaceId};
+use std::fmt;
+use std::io::Read;
+
+/// A change and the commit that currently holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitRef {
+    /// The change. It stays the same when the commit is rewritten.
+    pub change: ChangeId,
+    /// The commit that is the change's current state.
+    pub commit: CommitId,
+}
+
+/// A path that holds a recorded conflict.
+///
+/// For now it only says where. What the sides were, and how to show them, is
+/// for the layer that materializes conflicts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The conflicted path.
+    pub path: RepoPath,
+}
+
+/// The state of one workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    /// Whose workspace this is.
+    pub id: WorkspaceId,
+    /// The trunk commit the workspace's changes sit on.
+    pub base: CommitId,
+    /// The finished change that has not landed yet, if there is one.
+    pub pending: Option<CommitRef>,
+    /// The working copy, on top of `pending` if there is one and of `base` if not.
+    pub working_copy: CommitRef,
+    /// Conflicted paths as the working copy sees them, in path order.
+    pub conflicts: Vec<Conflict>,
+}
+
+/// One name in a directory, or the answer to a question about one path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The last component of the path. Empty for the root.
+    pub name: String,
+    /// What is there.
+    pub kind: EntryKind,
+}
+
+/// What a path holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryKind {
+    /// A regular file.
+    File {
+        /// Its length in bytes.
+        size: u64,
+        /// Whether it is executable.
+        executable: bool,
+    },
+    /// A symbolic link.
+    Symlink {
+        /// Where it points, as written.
+        target: String,
+    },
+    /// A directory. Directories exist only as the parents of other entries, so
+    /// there is no empty directory.
+    Dir,
+    /// A recorded conflict. Reading it fails with
+    /// [`RepoError::Conflicted`](crate::RepoError::Conflicted).
+    Conflict,
+}
+
+/// One change to a workspace's working copy. See [`Repo::apply`](crate::Repo::apply).
+pub enum Edit {
+    /// Create or replace a file with the bytes read from `contents`. Parent
+    /// directories come into being as needed.
+    Write {
+        /// The file to write.
+        path: RepoPath,
+        /// The new content, read to its end.
+        contents: Box<dyn Read + Send>,
+        /// Whether the file is executable.
+        executable: bool,
+    },
+    /// Create or replace a symbolic link.
+    Symlink {
+        /// The link to write.
+        path: RepoPath,
+        /// Where it points. Stored as written and never followed.
+        target: String,
+    },
+    /// Remove what is at `path`. A directory goes with everything under it.
+    Remove {
+        /// The path to remove.
+        path: RepoPath,
+    },
+    /// Move what is at `from` to `to`, replacing a file or link already there.
+    /// A directory moves with everything under it.
+    Rename {
+        /// The path to move.
+        from: RepoPath,
+        /// Its new path.
+        to: RepoPath,
+    },
+}
+
+impl fmt::Debug for Edit {
+    /// Prints the kind and the paths. The content is a reader and is not shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Write {
+                path, executable, ..
+            } => {
+                write!(f, "Write({path}, executable={executable})")
+            }
+            Self::Symlink { path, target } => write!(f, "Symlink({path} -> {target:?})"),
+            Self::Remove { path } => write!(f, "Remove({path})"),
+            Self::Rename { from, to } => write!(f, "Rename({from} -> {to})"),
+        }
+    }
+}
+
+/// One commit on the trunk. See [`Repo::trunk_log`](crate::Repo::trunk_log).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitInfo {
+    /// The commit.
+    pub id: CommitId,
+    /// The change it landed.
+    pub change: ChangeId,
+    /// Its parents. One for every commit but the first, which has none.
+    pub parents: Vec<CommitId>,
+    /// The login that made the change. Empty for a commit the volume made itself.
+    pub author: String,
+    /// The description it was finished with.
+    pub description: String,
+}
+
+/// What [`Repo::land`](crate::Repo::land) did. Only `Landed` moves the trunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LandOutcome {
+    /// The trunk moved forward to the workspace's pending change.
+    Landed {
+        /// The trunk now. It is the pending change's commit, unchanged.
+        trunk: CommitId,
+    },
+    /// The workspace has no pending change.
+    NothingToLand,
+    /// The trunk is not where the caller expected. Read it again and retry.
+    TrunkMoved {
+        /// Where the trunk is.
+        trunk: CommitId,
+    },
+    /// The workspace does not sit on the current trunk. Rebase it first.
+    NotFastForward,
+    /// The pending change holds a conflict. The trunk never takes one.
+    Conflicted,
+}
+
+/// One entry in the operation log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operation {
+    /// The operation.
+    pub id: OperationId,
+    /// What it did, for a person to read.
+    pub description: String,
+}
+
+/// What [`Repo::prune`](crate::Repo::prune) did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pruned {
+    /// How many operations were forgotten.
+    pub operations: usize,
+}

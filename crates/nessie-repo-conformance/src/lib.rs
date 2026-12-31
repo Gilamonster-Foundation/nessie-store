@@ -1,0 +1,67 @@
+//! Generic conformance suite for [`Repo`] implementations.
+//!
+//! Every implementation of a volume's history must behave the same at the
+//! contract level: workspaces are isolated, the trunk is linear, a conflict is
+//! recorded and blocks nobody, and the operation log grows only when something
+//! changed. This harness asserts that, so each implementation is checked
+//! against one shared definition, as `nessie-backend-conformance` does for the
+//! volume trait stack.
+//!
+//! Suites panic with a descriptive message on the first violation. Call
+//! [`run_all`] from a `#[test]` in the implementation's crate:
+//!
+//! ```no_run
+//! # use nessie_repo::Repo;
+//! # use nessie_repo_conformance::Volumes;
+//! struct MyVolumes;
+//! impl Volumes for MyVolumes {
+//!     fn create(&self) -> Box<dyn Repo> { unimplemented!() }
+//!     fn reopen(&self, repo: Box<dyn Repo>) -> Box<dyn Repo> { repo }
+//! }
+//! nessie_repo_conformance::run_all(&MyVolumes);
+//! ```
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+mod concurrency;
+mod conflicts;
+mod files;
+mod history;
+mod support;
+
+use nessie_repo::Repo;
+
+/// How the suite gets volumes from the implementation under test.
+pub trait Volumes {
+    /// Create a new, empty volume: a trunk of one commit with no files, and no
+    /// workspaces. Each call returns a different volume.
+    fn create(&self) -> Box<dyn Repo>;
+
+    /// Close `repo` and open the same volume again from what it stored, as a
+    /// restarted server would. An implementation with nothing stored returns
+    /// `repo` unchanged.
+    fn reopen(&self, repo: Box<dyn Repo>) -> Box<dyn Repo>;
+}
+
+/// Run every [`Repo`] conformance suite. Panics on the first violation with a
+/// message naming the broken rule.
+pub fn run_all(volumes: &dyn Volumes) {
+    history::a_new_volume_has_one_commit_and_no_workspaces(volumes);
+    history::opening_a_workspace_creates_it_once(volumes);
+    files::written_files_read_back(volumes);
+    files::workspaces_are_isolated(volumes);
+    files::remove_and_rename_move_whole_subtrees(volumes);
+    files::bad_edits_are_refused_and_change_nothing(volumes);
+    files::saving_rewrites_the_working_copy_in_place(volumes);
+    history::finish_seals_a_pending_change(volumes);
+    history::landing_is_a_checked_fast_forward(volumes);
+    history::rebased_workspaces_land_in_a_line(volumes);
+    history::finishing_twice_before_landing_folds(volumes);
+    conflicts::a_conflict_is_recorded_and_blocks_nobody(volumes);
+    conflicts::saving_a_clean_file_resolves_and_lands(volumes);
+    history::state_survives_a_reopen(volumes);
+    history::only_changes_are_logged(volumes);
+    history::pruning_keeps_everything_but_old_operations(volumes);
+    concurrency::concurrent_callers_are_serialized(volumes);
+}

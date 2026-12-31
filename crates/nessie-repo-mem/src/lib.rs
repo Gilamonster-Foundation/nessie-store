@@ -1,0 +1,236 @@
+//! In-memory reference implementation of [`Repo`].
+//!
+//! `MemRepo` exists so that the `nessie-repo-conformance` suite is checked
+//! against an implementation small enough to read in one sitting, and so that
+//! the layers above the contract can be tested without a real store. It keeps
+//! one volume in a mutex-guarded map and stores nothing.
+//!
+//! Two things differ from a durable implementation, both inside what the
+//! contract leaves open:
+//!
+//! - **Ids are sequence numbers.** Nothing here is persisted or sent anywhere,
+//!   so there are no stored bytes to derive an id from. A durable
+//!   implementation derives commit and operation ids from content.
+//! - **Merging is per path.** Two changes to one file conflict even when they
+//!   touch different lines. The contract leaves that granularity open.
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+mod state;
+mod tree;
+
+use nessie_repo::{
+    CommitId, CommitInfo, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Repo, RepoError,
+    RepoPath, Workspace, WorkspaceId,
+};
+use state::State;
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tree::Node;
+
+/// One in-memory volume. See the crate documentation.
+pub struct MemRepo {
+    state: Mutex<State>,
+}
+
+impl MemRepo {
+    /// A new, empty volume: a trunk of one commit with no files.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(State::new()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().expect("mem repo mutex poisoned")
+    }
+}
+
+impl Default for MemRepo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// An edit with its content already read, so no reader is touched under the lock.
+enum Staged {
+    Place(RepoPath, Node),
+    Remove(RepoPath),
+    Rename(RepoPath, RepoPath),
+}
+
+fn stage(edit: Edit) -> Result<Staged, RepoError> {
+    Ok(match edit {
+        Edit::Write {
+            path,
+            mut contents,
+            executable,
+        } => {
+            let mut data = Vec::new();
+            contents.read_to_end(&mut data)?;
+            Staged::Place(
+                path,
+                Node::File {
+                    data: data.into(),
+                    executable,
+                },
+            )
+        }
+        Edit::Symlink { path, target } => Staged::Place(path, Node::Symlink(target)),
+        Edit::Remove { path } => Staged::Remove(path),
+        Edit::Rename { from, to } => Staged::Rename(from, to),
+    })
+}
+
+impl Repo for MemRepo {
+    fn trunk(&self) -> Result<CommitId, RepoError> {
+        Ok(self.lock().trunk.clone())
+    }
+
+    fn trunk_log(&self, limit: usize) -> Result<Vec<CommitInfo>, RepoError> {
+        let state = self.lock();
+        let mut log = Vec::new();
+        let mut next = Some(state.trunk.clone());
+        while let Some(id) = next.filter(|_| log.len() < limit) {
+            let commit = state.commit(&id)?;
+            next = commit.parent.clone();
+            log.push(CommitInfo {
+                id,
+                change: commit.change.clone(),
+                parents: commit.parent.iter().cloned().collect(),
+                author: commit.author.clone(),
+                description: commit.description.clone(),
+            });
+        }
+        Ok(log)
+    }
+
+    fn workspaces(&self) -> Result<Vec<Workspace>, RepoError> {
+        let state = self.lock();
+        state
+            .workspaces
+            .keys()
+            .map(|id| state.describe(id))
+            .collect()
+    }
+
+    fn open_workspace(&self, id: &WorkspaceId) -> Result<Workspace, RepoError> {
+        let mut state = self.lock();
+        if !state.workspaces.contains_key(id) {
+            state.create_workspace(id)?;
+        }
+        state.describe(id)
+    }
+
+    fn entry(&self, workspace: &WorkspaceId, path: &RepoPath) -> Result<Entry, RepoError> {
+        let state = self.lock();
+        let kind = tree::kind_at(state.working_tree(workspace)?, path)
+            .ok_or_else(|| RepoError::NotFound(path.clone()))?;
+        Ok(Entry {
+            name: path.name().unwrap_or_default().to_owned(),
+            kind,
+        })
+    }
+
+    fn list(&self, workspace: &WorkspaceId, dir: &RepoPath) -> Result<Vec<Entry>, RepoError> {
+        let state = self.lock();
+        let tree = state.working_tree(workspace)?;
+        if tree.contains_key(dir) {
+            return Err(RepoError::NotADirectory(dir.clone()));
+        }
+        if !tree::is_dir(tree, dir) {
+            return Err(RepoError::NotFound(dir.clone()));
+        }
+        let skip = if dir.is_root() {
+            0
+        } else {
+            dir.as_str().len() + 1
+        };
+        let mut entries = BTreeMap::new();
+        for (path, node) in tree::under(tree, dir) {
+            match path.as_str()[skip..].split_once('/') {
+                Some((name, _)) => entries.insert(name, EntryKind::Dir),
+                None => entries.insert(&path.as_str()[skip..], node.kind()),
+            };
+        }
+        Ok(entries
+            .into_iter()
+            .map(|(name, kind)| Entry {
+                name: name.to_owned(),
+                kind,
+            })
+            .collect())
+    }
+
+    fn read(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        let state = self.lock();
+        let tree = state.working_tree(workspace)?;
+        match tree.get(path) {
+            Some(Node::File { data, .. }) => Ok(Box::new(Cursor::new(Arc::clone(data)))),
+            Some(Node::Conflict) => Err(RepoError::Conflicted(path.clone())),
+            Some(Node::Symlink(_)) => Err(RepoError::NotAFile(path.clone())),
+            None if tree::is_dir(tree, path) => Err(RepoError::NotAFile(path.clone())),
+            None => Err(RepoError::NotFound(path.clone())),
+        }
+    }
+
+    fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
+        let staged = edits
+            .into_iter()
+            .map(stage)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut state = self.lock();
+        let mut tree = state.working_tree(workspace)?.clone();
+        for edit in staged {
+            match edit {
+                Staged::Place(path, node) => tree::place(&mut tree, path, node)?,
+                Staged::Remove(path) => drop(tree::remove(&mut tree, &path)?),
+                Staged::Rename(from, to) => tree::rename(&mut tree, &from, &to)?,
+            }
+        }
+        state.save(workspace, tree)?;
+        state.describe(workspace)
+    }
+
+    fn finish(&self, workspace: &WorkspaceId, description: &str) -> Result<Workspace, RepoError> {
+        let mut state = self.lock();
+        state.finish(workspace, description)?;
+        state.describe(workspace)
+    }
+
+    fn rebase(&self, workspace: &WorkspaceId) -> Result<Workspace, RepoError> {
+        let mut state = self.lock();
+        state.rebase(workspace)?;
+        state.describe(workspace)
+    }
+
+    fn land(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+    ) -> Result<LandOutcome, RepoError> {
+        self.lock().land(workspace, expected_trunk)
+    }
+
+    fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {
+        Ok(self
+            .lock()
+            .operations
+            .iter()
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    fn prune(&self, keep: usize) -> Result<Pruned, RepoError> {
+        Ok(self.lock().prune(keep))
+    }
+}

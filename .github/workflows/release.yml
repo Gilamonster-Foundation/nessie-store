@@ -58,6 +58,7 @@ jobs:
                    nessie-ac-conformance nessie-backend-mem nessie-backend-zfs \
                    nessie-ontap-protocol nessie-nfsserve nessie-nfs nessie-cas-store \
                    nessie-cas-disk nessie-cas-peer nessie-mtls nessie-reapi nessie-s3 \
+                   nessie-repo nessie-repo-conformance nessie-repo-mem \
                    nessie-store; do
             echo "::group::publish $c"
             cargo publish -p "$c" --locked || echo "::warning::publish $c failed (already published?)"

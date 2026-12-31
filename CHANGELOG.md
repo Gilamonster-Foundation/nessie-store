@@ -6,6 +6,14 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`nessie-repo`: the contract for a volume's history.** One `Repo` trait and its types. Each client works in
+  its own workspace, whose working copy is a commit rewritten as files are saved. Finished changes land on a
+  linear trunk by compare-and-swap, fast-forward only. A rebase that cannot combine two edits records a conflict
+  in the commit and blocks nobody. Every change is one entry in an operation log. No implementation that stores
+  anything yet: `nessie-repo-mem` is the in-memory reference, and `nessie-repo-conformance` is the suite every
+  implementation must pass.
+
 ### Documentation
 - **`docs/DEPLOY_K8S.md`: durable content store + S3 face with no ZFS.** Config, the unprivileged non-root
   Deployment differences, what the digest-keyed S3 face does and does not accept, and a curl smoke test, from a
