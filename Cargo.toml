@@ -26,6 +26,7 @@ members = [
     "crates/nessie-repo-conformance",
     "crates/nessie-repo-mem",
     "crates/nessie-merge",
+    "crates/nessie-workspace",
 
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",
@@ -117,6 +118,9 @@ protoc-bin-vendored = "3"
 # 1.96. The workspace MSRV above is higher: jj-lib 0.48.0, the pinned library
 # behind the git-backed volume history, needs 1.97.1.
 s3s = "0.16"
+
+# .gitignore matching with git's semantics, for the files a workspace never commits.
+ignore = "0.4"
 
 # Multi-threaded helpers (used where measurement justifies them)
 rayon = "1"

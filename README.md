@@ -99,6 +99,7 @@ cannot silently drift out of sync.
 | `nessie-repo-conformance` | conformance suite for the `Repo` contract |
 | `nessie-repo-mem` | in-memory reference `Repo` |
 | `nessie-merge` | landing loop: keeps workspaces on the trunk, lands clean changes in a line, prunes the log |
+| `nessie-workspace` | file-system view of one workspace: the working copy under a local spool, flushed in batches |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:
