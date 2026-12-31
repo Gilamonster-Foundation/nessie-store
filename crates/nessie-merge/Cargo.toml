@@ -1,0 +1,18 @@
+[package]
+name = "nessie-merge"
+description = "The landing loop for nessie-store volumes: keep every workspace on the trunk and land finished changes in a line."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.4.4" }

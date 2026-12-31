@@ -13,6 +13,11 @@ All notable changes to nessie-store are documented here. The format follows
   in the commit and blocks nobody. Every change is one entry in an operation log. No implementation that stores
   anything yet: `nessie-repo-mem` is the in-memory reference, and `nessie-repo-conformance` is the suite every
   implementation must pass.
+- **`nessie-merge`: the landing loop for a volume.** One pass rebases every workspace onto the trunk and lands each
+  finished change that is clean, one at a time, so the trunk stays a line. The change finished first wins a
+  contested file. A conflicted change is reported and left for its owner, and blocks nobody. A workspace whose
+  storage fails is reported once and skipped. The loop wakes on a channel, and a maintenance wake prunes the
+  operation log. `land = "trunk"` is the only policy served: `client` and `review` are refused by name.
 
 ### Changed
 - **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
