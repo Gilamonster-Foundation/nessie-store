@@ -1,0 +1,13 @@
+[package]
+name = "nessie-repo-conformance"
+description = "Generic conformance suite every nessie-store Repo implementation must pass."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+nessie-repo = { path = "../nessie-repo", version = "0.4.4" }

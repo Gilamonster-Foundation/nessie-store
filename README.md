@@ -96,6 +96,7 @@ cannot silently drift out of sync.
 | `nessie-nfsserve` | vendored, hardened userspace NFSv3 server |
 | `nessie-nfs` | embedded NFSv3 data plane |
 | `nessie-repo` | volume history contract: workspaces, a linear trunk, recorded conflicts, an operation log (no impls) |
+| `nessie-repo-conformance` | conformance suite for the `Repo` contract |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:

@@ -23,6 +23,7 @@ members = [
 
     # Volume history — workspaces, a linear trunk, recorded conflicts:
     "crates/nessie-repo",
+    "crates/nessie-repo-conformance",
 
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",
