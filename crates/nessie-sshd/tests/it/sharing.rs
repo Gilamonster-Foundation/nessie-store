@@ -3,6 +3,7 @@
 use crate::harness::{Fixture, code, finished_with, land, login_as, names, relay, sftp, workspace};
 use nessie_repo::{LandOutcome, Repo};
 use russh_sftp::protocol::StatusCode;
+use std::time::{Duration, SystemTime};
 
 #[tokio::test]
 async fn two_logins_work_side_by_side_and_both_land() {
@@ -179,4 +180,54 @@ async fn a_dropped_connection_does_not_leave_its_file_open() {
     .await;
     fx.server.stop().await;
     drop((file, sftp, ssh));
+}
+
+/// Two logins save the same file. Alice's change lands while Bob's save is
+/// still in his spool, as it is for the whole quiet period. The merge pass
+/// flushes Bob's mount before it rebases him, so the two conflict and both
+/// are kept. Before, Bob's save was committed afterwards on top of Alice's
+/// file and replaced it, with no conflict and nothing beside it.
+#[tokio::test]
+async fn a_save_still_in_the_spool_conflicts_with_a_landing_and_both_are_kept() {
+    // A quiet period no test outlasts: no tick finishes anything.
+    let fx = Fixture::start_quiet(&["alice", "bob"], Duration::from_secs(60 * 60)).await;
+    let (alice, bob) = (fx.sftp("alice").await, fx.sftp("bob").await);
+    alice
+        .write("/vol/plan.md", b"alice's plan")
+        .await
+        .expect("write");
+    bob.write("/vol/plan.md", b"bob's plan")
+        .await
+        .expect("write");
+
+    let (repo, flush) = (fx.repo.clone(), fx.server.flush.clone());
+    let report = tokio::task::spawn_blocking(move || {
+        // Alice's quiet period ends: her mount flushes and finishes her change.
+        flush("vol", &workspace("alice"));
+        repo.finish(&workspace("alice"), "alice's plan")
+            .expect("finish");
+        // 2026-12-31 09:35:12 UTC.
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_709_712);
+        nessie_merge::pass(&*repo, &[], now, &|id| flush("vol", id)).expect("a pass")
+    })
+    .await
+    .expect("the pass does not panic");
+
+    let landed: Vec<&str> = report.landed.iter().map(|l| l.workspace.login()).collect();
+    assert_eq!(landed, ["alice", "bob"]);
+    assert_eq!(report.reconciled.len(), 1);
+    let sibling = "plan.conflict-bob-20261231T093512Z.md";
+    for mount in [&alice, &bob] {
+        assert_eq!(names(mount, "/vol").await, [sibling, "plan.md"]);
+        assert_eq!(
+            mount.read("/vol/plan.md").await.expect("read"),
+            b"alice's plan"
+        );
+        assert_eq!(
+            mount.read(format!("/vol/{sibling}")).await.expect("read"),
+            b"bob's plan"
+        );
+    }
+
+    fx.server.stop().await;
 }

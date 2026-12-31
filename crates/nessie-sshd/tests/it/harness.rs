@@ -2,7 +2,7 @@
 
 use nessie_repo::{LandOutcome, Repo, RepoPath, WorkspaceId};
 use nessie_repo_mem::MemRepo;
-use nessie_sshd::{Config, Error, KeySource, Role, Server, Volume};
+use nessie_sshd::{Config, Error, Flusher, KeySource, Role, Server, Volume};
 use russh::client::{self, AuthResult, Handle};
 use russh::keys::{
     Algorithm, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
@@ -124,6 +124,8 @@ pub fn config(data_dir: &Path, allow: &[&str]) -> Config {
 /// A running server.
 pub struct Running {
     pub addr: std::net::SocketAddr,
+    /// What a merge loop calls before it rebases a workspace.
+    pub flush: Flusher,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Error>>,
 }
@@ -131,12 +133,17 @@ pub struct Running {
 impl Running {
     pub async fn start(config: Config, volumes: Vec<Volume>, keys: Arc<Keys>) -> Self {
         let server = Server::bind(config, volumes, keys).await.expect("bind");
-        let addr = server.local_addr();
+        let (addr, flush) = (server.local_addr(), server.flusher());
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(server.run(async {
             let _ = stopped.await;
         }));
-        Self { addr, stop, task }
+        Self {
+            addr,
+            flush,
+            stop,
+            task,
+        }
     }
 
     /// Shut the server down and wait until it has.
@@ -162,13 +169,21 @@ pub struct Fixture {
 
 impl Fixture {
     pub async fn start(logins: &[&str]) -> Self {
+        Self::start_quiet(logins, Duration::ZERO).await
+    }
+
+    /// As [`start`](Self::start), with a change finished only `quiet` after
+    /// the last write.
+    pub async fn start_quiet(logins: &[&str], quiet: Duration) -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let repo = Arc::new(MemRepo::new());
         let (source, keys) = keys_for(logins);
         let (sender, finished) = unbounded_channel();
         let access: Vec<_> = logins.iter().map(|login| (*login, Role::Write)).collect();
+        let mut config = config(dir.path(), logins);
+        config.quiet = quiet;
         let server = Running::start(
-            config(dir.path(), logins),
+            config,
             vec![volume("vol", &repo, &access, &sender)],
             source.clone(),
         )

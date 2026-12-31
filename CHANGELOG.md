@@ -14,9 +14,13 @@ All notable changes to nessie-store are documented here. The format follows
   a file, the first to land keeps the name and the other is written beside it as
   `plan.conflict-<login>-<UTC time>.md`. When one side removed the path, the changed file stays. Every version
   is in trunk history, and after a merge pass no workspace holds a conflict. A conflict with more than two
-  sides still waits for its owner. **Not fixed yet:** a save still in the spool when someone else's change
-  to the same file lands is committed on top of it and replaces it without a conflict, as in 0.5.0. The
-  replaced version is in history only.
+  sides still waits for its owner.
+- **A save still in the spool no longer replaces someone else's change.** A save waits in the spool for
+  `quiet_secs` before it is committed. In 0.5.0, when another login's change to the same file landed in that
+  time, the save was committed afterwards on top of it and replaced it, with no conflict. Two logins editing
+  one file within `quiet_secs` of each other usually ended this way. The merge loop now flushes a workspace's
+  mount just before it rebases the workspace, so the two conflict and both are kept. A working copy that
+  conflicts is committed and reconciled at once. A file still open for writing at that moment is not covered.
 
 ### Changed
 - **`nessie-repo`: `Repo::reconcile` lands a conflicted change with a verdict per path.** The verdicts are
@@ -25,6 +29,8 @@ All notable changes to nessie-store are documented here. The format follows
   `Repo`, which gain one method.
 - **`nessie-merge`: `pass` takes the time and `Report` gains `reconciled`.** The time goes into the sibling
   file's name. `Report::conflicted` now lists only the changes the pass could not settle.
+- **`nessie-merge`: `pass` and `run` take a `flush` callback, and `nessie-sshd` gains `Server::flusher`.** The
+  callback is called with each workspace just before its rebase. `Server::flusher` is what a daemon passes.
 - **`nessie-repo`: a conflict carries what each side held.** `Conflict` gains `sides`: what the base, the trunk and
   the incoming change hold at the conflicted path, each a file, a link, a directory or nothing. The new
   `Repo::read_side` reads one side's bytes. `nessie-repo-mem` and `nessie-repo-jj` both report them, and the
