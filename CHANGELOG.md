@@ -14,6 +14,10 @@ All notable changes to nessie-store are documented here. The format follows
   anything yet: `nessie-repo-mem` is the in-memory reference, and `nessie-repo-conformance` is the suite every
   implementation must pass.
 
+### Changed
+- **The minimum Rust version is 1.97.1** (was 1.96). `jj-lib` 0.48.0, the pinned library the git-backed volume
+  history will use, needs it. `rust-toolchain.toml` and the Dockerfile's builder image move with it.
+
 ### Documentation
 - **`docs/DEPLOY_K8S.md`: durable content store + S3 face with no ZFS.** Config, the unprivileged non-root
   Deployment differences, what the digest-keyed S3 face does and does not accept, and a curl smoke test, from a

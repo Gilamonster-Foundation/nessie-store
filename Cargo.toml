@@ -49,7 +49,7 @@ members = [
 [workspace.package]
 version = "0.4.4"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.97.1"
 authors = ["Shawn Hartsock <hartsock@users.noreply.github.com>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Gilamonster-Foundation/nessie-store"
@@ -112,8 +112,9 @@ protoc-bin-vendored = "3"
 
 # S3 protocol adapter (the S3 face). Supplies routing, SigV4 and the XML wire
 # shapes behind a trait whose methods all default to NotImplemented, so the face
-# implements only the three a digest-keyed cache client calls. Its rustc 1.96
-# requirement is what sets the workspace MSRV above.
+# implements only the three a digest-keyed cache client calls. It needs rustc
+# 1.96. The workspace MSRV above is higher: jj-lib 0.48.0, the pinned library
+# behind the git-backed volume history, needs 1.97.1.
 s3s = "0.16"
 
 # Multi-threaded helpers (used where measurement justifies them)
