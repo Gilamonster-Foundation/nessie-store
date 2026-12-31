@@ -10,17 +10,9 @@ use std::io::Cursor;
 use std::path::Path;
 use std::process::Command;
 
-/// Run git in `dir` without the user's or the system's configuration, and
-/// return what it printed. Panics if git fails.
+/// Run git on the repository at `dir` and return what it printed. Panics if git fails.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("run git");
+    let out = common::git_in(dir).args(args).output().expect("run git");
     let (stdout, stderr) = (
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
@@ -242,9 +234,7 @@ fn pruning_lets_git_drop_the_commits_nothing_leads_to() {
     let (first, _, last) = (save(b"one"), save(b"two"), save(b"three"));
     let git_dir = dir.path().join("git");
     let holds = |commit: &str| {
-        let found = Command::new("git")
-            .arg("-C")
-            .arg(&git_dir)
+        let found = common::git_in(&git_dir)
             .args(["cat-file", "-e", commit])
             .output()
             .expect("run git");

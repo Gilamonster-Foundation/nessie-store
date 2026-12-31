@@ -1,6 +1,8 @@
-//! A temporary directory that is removed when the test is done with it.
+//! Helpers the test binaries share: a temporary directory, and a `git` command
+//! that looks only where it is told.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct TempDir(PathBuf);
@@ -28,4 +30,26 @@ impl Drop for TempDir {
         // A leftover directory is a nuisance, not a test failure.
         drop(std::fs::remove_dir_all(&self.0));
     }
+}
+
+/// A `git` command that reads only the repository at `dir`.
+///
+/// A git hook exports `GIT_DIR` and its relatives for the repository being
+/// pushed. A child `git -C dir` follows them to that repository and not to
+/// `dir`, so the tests failed when the pre-push hook ran them. Every `GIT_*`
+/// variable is dropped, and the user's and the system's configuration are left
+/// out for the same reason.
+#[allow(dead_code)] // not every test binary runs git
+pub fn git_in(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(name);
+        }
+    }
+    git.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg("-C")
+        .arg(dir);
+    git
 }

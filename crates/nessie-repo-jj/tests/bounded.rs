@@ -45,9 +45,7 @@ fn ops(repo: &JjRepo) -> usize {
 
 /// How many commits jj pins in git under `refs/jj/keep/`.
 fn pinned(git_dir: &Path) -> usize {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(git_dir)
+    let out = common::git_in(git_dir)
         .args(["for-each-ref", "--format=%(refname)", "refs/jj/keep/"])
         .output()
         .expect("run git");
