@@ -1,9 +1,11 @@
 //! Reading a working copy's tree: what a path holds, a directory's entries, a
-//! file's bytes, and where the conflicts are.
+//! file's bytes, where the conflicts are, and what each side of one holds.
 
 use crate::volume::{Result, Volume, backend};
 use futures::{AsyncReadExt as _, StreamExt as _};
-use jj_lib::backend::{FileId, MergedTreeValue, MergedTreeValueExt as _, SymlinkId, TreeValue};
+use jj_lib::backend::{
+    CommitId, FileId, MergedTreeValue, MergedTreeValueExt as _, SymlinkId, TreeValue,
+};
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
@@ -11,7 +13,7 @@ use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
 use jj_lib::repo_path::{RepoPath as JjPath, RepoPathBuf};
 use jj_lib::store::Store;
-use nessie_repo::{Conflict, Entry, EntryKind, RepoError, RepoPath, WorkspaceId};
+use nessie_repo::{Conflict, Entry, EntryKind, RepoError, RepoPath, Side, Sides, WorkspaceId};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
@@ -61,19 +63,35 @@ pub(crate) async fn node_at(tree: &MergedTree, path: &RepoPath) -> Result<Option
     node(&value)
 }
 
-/// The conflicted paths in `tree`, in the contract's path order.
-pub(crate) async fn conflicts(tree: &MergedTree) -> Result<Vec<Conflict>> {
-    let mut found = Vec::new();
-    let mut stream = tree.conflicts();
-    while let Some((path, value)) = stream.next().await {
-        value.map_err(backend)?;
-        let path = RepoPath::parse(path.as_internal_file_string())
-            .map_err(|err| RepoError::Backend(err.to_string()))?;
-        found.push(Conflict { path });
+/// A conflict as its base, the trunk's side and the incoming side, in that
+/// order, or `None` if it does not come down to those three.
+///
+/// `trunk` is what the trunk holds at the path. The sides are told apart by
+/// it, not by where jj happens to keep them in the merge.
+pub(crate) fn three_sides(
+    value: &MergedTreeValue,
+    trunk: &Option<TreeValue>,
+) -> Option<[Option<TreeValue>; 3]> {
+    if value.num_sides() != 2 {
+        return None;
     }
-    // jj walks directory by directory, the contract orders whole paths.
-    found.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(found)
+    let (first, second) = (value.get_add(0)?, value.get_add(1)?);
+    let incoming = match (first == trunk, second == trunk) {
+        (true, false) => second,
+        (false, true) => first,
+        _ => return None,
+    };
+    let sides = [value.get_remove(0)?, trunk, incoming];
+    let storable = |side: &Option<TreeValue>| {
+        matches!(
+            side,
+            None | Some(TreeValue::File { .. } | TreeValue::Symlink(_) | TreeValue::Tree(_))
+        )
+    };
+    sides
+        .iter()
+        .all(|side| storable(side))
+        .then(|| sides.map(Clone::clone))
 }
 
 /// A lookup of a file's length from git's object header. It reads no content:
@@ -113,7 +131,61 @@ async fn kind(
     })
 }
 
+/// What one side of a conflict holds at `path`, or `None` for nothing.
+async fn side_kind(
+    store: &Store,
+    path: &JjPath,
+    side: Option<TreeValue>,
+    size_of: &impl Fn(&FileId) -> Result<u64>,
+) -> Result<Option<EntryKind>> {
+    match node(&Merge::resolved(side))? {
+        Some(node) => Ok(Some(kind(store, path, node, size_of).await?)),
+        None => Ok(None),
+    }
+}
+
 impl Volume {
+    /// The conflicts in `tree`, in the contract's path order. `base` is the
+    /// trunk commit the workspace sits on, which is where the trunk's side of
+    /// each conflict is read from.
+    pub(crate) async fn conflicts(
+        &self,
+        tree: &MergedTree,
+        base: &CommitId,
+    ) -> Result<Vec<Conflict>> {
+        let mut values = Vec::new();
+        let mut stream = tree.conflicts();
+        while let Some((path, value)) = stream.next().await {
+            values.push((path, value.map_err(backend)?));
+        }
+        if values.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = self.repo.store();
+        let trunk = store.get_commit_async(base).await.map_err(backend)?.tree();
+        let size_of = sizes(store)?;
+        let mut found = Vec::with_capacity(values.len());
+        for (jj_path, value) in values {
+            let at_trunk = trunk.path_value(&jj_path).await.map_err(backend)?;
+            let mut sides = None;
+            if let Some([base, trunk, incoming]) =
+                at_trunk.as_resolved().and_then(|t| three_sides(&value, t))
+            {
+                sides = Some(Sides {
+                    base: side_kind(store, &jj_path, base, &size_of).await?,
+                    trunk: side_kind(store, &jj_path, trunk, &size_of).await?,
+                    incoming: side_kind(store, &jj_path, incoming, &size_of).await?,
+                });
+            }
+            let path = RepoPath::parse(jj_path.as_internal_file_string())
+                .map_err(|err| RepoError::Backend(err.to_string()))?;
+            found.push(Conflict { path, sides });
+        }
+        // jj walks directory by directory, the contract orders whole paths.
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(found)
+    }
+
     pub(crate) async fn entry(&self, id: &WorkspaceId, path: &RepoPath) -> Result<Entry> {
         let tree = self.working_copy(id).await?.tree();
         let node = node_at(&tree, path)
@@ -184,15 +256,46 @@ impl Volume {
             Some(Node::Symlink(_) | Node::Dir) => return Err(RepoError::NotAFile(path.clone())),
             None => return Err(RepoError::NotFound(path.clone())),
         };
+        self.file(&jj_path(path)?, &file).await
+    }
+
+    pub(crate) async fn read_side(
+        &self,
+        id: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
+    ) -> Result<Box<dyn Read + Send>> {
+        let (tree, trunk) = self.trees(id).await?;
+        let jj_path = jj_path(path)?;
+        let value = tree.path_value(&jj_path).await.map_err(backend)?;
+        let not_found = || RepoError::NotFound(path.clone());
+        if !matches!(node(&value)?, Some(Node::Conflict)) {
+            return Err(not_found());
+        }
+        let at_trunk = trunk.path_value(&jj_path).await.map_err(backend)?;
+        let [base, trunk, incoming] = at_trunk
+            .as_resolved()
+            .and_then(|trunk| three_sides(&value, trunk))
+            .ok_or_else(not_found)?;
+        let held = match side {
+            Side::Base => base,
+            Side::Trunk => trunk,
+            Side::Incoming => incoming,
+        };
+        match held {
+            Some(TreeValue::File { id, .. }) => self.file(&jj_path, &id).await,
+            Some(_) => Err(RepoError::NotAFile(path.clone())),
+            None => Err(not_found()),
+        }
+    }
+
+    async fn file(&self, path: &JjPath, id: &FileId) -> Result<Box<dyn Read + Send>> {
         // ponytail: the whole file is held in memory. That makes the reader a
         // snapshot that outlives a later garbage collection. Stream from the
         // object store when files outgrow memory.
         let mut data = Vec::new();
         let store = self.repo.store();
-        let mut reader = store
-            .read_file(&jj_path(path)?, &file)
-            .await
-            .map_err(backend)?;
+        let mut reader = store.read_file(path, id).await.map_err(backend)?;
         reader.read_to_end(&mut data).await.map_err(backend)?;
         Ok(Box::new(Cursor::new(data)))
     }

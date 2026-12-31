@@ -14,14 +14,49 @@ pub struct CommitRef {
     pub commit: CommitId,
 }
 
-/// A path that holds a recorded conflict.
-///
-/// For now it only says where. What the sides were, and how to show them, is
-/// for the layer that materializes conflicts.
+/// A path that holds a recorded conflict, and what each side has there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
     /// The conflicted path.
     pub path: RepoPath,
+    /// What each side holds at the path. `None` when the conflict does not
+    /// come down to a base, the trunk and one incoming change.
+    pub sides: Option<Sides>,
+}
+
+/// The three sides of a conflict: what each holds at the conflicted path, or
+/// `None` where it has nothing there. A side is never [`EntryKind::Conflict`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sides {
+    /// What both changes started from.
+    pub base: Option<EntryKind>,
+    /// What the trunk commit the workspace sits on holds.
+    pub trunk: Option<EntryKind>,
+    /// What the workspace's own change holds.
+    pub incoming: Option<EntryKind>,
+}
+
+impl Sides {
+    /// What `side` holds at the conflicted path.
+    #[must_use]
+    pub fn get(&self, side: Side) -> Option<&EntryKind> {
+        match side {
+            Side::Base => self.base.as_ref(),
+            Side::Trunk => self.trunk.as_ref(),
+            Side::Incoming => self.incoming.as_ref(),
+        }
+    }
+}
+
+/// Names one side of a conflict. See [`Sides`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// What both changes started from.
+    Base,
+    /// The trunk's side.
+    Trunk,
+    /// The workspace's own side.
+    Incoming,
 }
 
 /// The state of one workspace.

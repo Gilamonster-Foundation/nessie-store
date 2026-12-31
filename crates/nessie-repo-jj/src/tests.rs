@@ -5,8 +5,11 @@ mod common;
 
 use crate::JjConfig;
 use crate::edit::Staged;
+use crate::tree::three_sides;
 use crate::volume::Volume;
 use common::TempDir;
+use jj_lib::backend::{CommitId, CopyId, FileId, TreeValue};
+use jj_lib::merge::Merge;
 use nessie_repo::{LandOutcome, WorkspaceId};
 use std::collections::HashSet;
 
@@ -86,4 +89,56 @@ fn the_repository_is_loaded_again_every_reopen_every_operations() {
         assert_eq!(volume.committed, 1);
         assert_eq!(saved.pending, finished.pending, "the workspace carried on");
     });
+}
+
+fn file(byte: u8) -> Option<TreeValue> {
+    Some(TreeValue::File {
+        id: FileId::new(vec![byte; 20]),
+        executable: false,
+        copy_id: CopyId::placeholder(),
+    })
+}
+
+/// The sides are told apart by the trunk's value, wherever jj keeps it, and
+/// a conflict that is not a base, the trunk and one incoming change has no
+/// three sides to report.
+#[test]
+fn a_conflict_comes_down_to_three_sides_or_to_none() {
+    let (base, trunk, incoming, other) = (file(1), file(2), file(3), file(4));
+    let sides = Some([base.clone(), trunk.clone(), incoming.clone()]);
+    let first = Merge::from_vec(vec![trunk.clone(), base.clone(), incoming.clone()]);
+    assert_eq!(three_sides(&first, &trunk), sides);
+    let second = Merge::from_vec(vec![incoming.clone(), base.clone(), trunk.clone()]);
+    assert_eq!(
+        three_sides(&second, &trunk),
+        sides,
+        "the trunk added second"
+    );
+    let removed = Merge::from_vec(vec![trunk.clone(), base.clone(), None]);
+    assert_eq!(
+        three_sides(&removed, &trunk),
+        Some([base.clone(), trunk.clone(), None]),
+        "an incoming removal"
+    );
+
+    assert_eq!(
+        three_sides(&first, &other),
+        None,
+        "the trunk's value is on neither side"
+    );
+    let five = Merge::from_vec(vec![
+        trunk.clone(),
+        base.clone(),
+        incoming.clone(),
+        base.clone(),
+        other,
+    ]);
+    assert_eq!(three_sides(&five, &trunk), None, "more than three sides");
+    let submodule = Some(TreeValue::GitSubmodule(CommitId::new(vec![9; 20])));
+    let unstorable = Merge::from_vec(vec![trunk.clone(), base, submodule]);
+    assert_eq!(
+        three_sides(&unstorable, &trunk),
+        None,
+        "a side a volume cannot hold"
+    );
 }

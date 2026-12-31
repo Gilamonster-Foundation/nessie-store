@@ -7,7 +7,7 @@
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Workspace, WorkspaceId,
+    Side, Workspace, WorkspaceId,
 };
 use nessie_repo_mem::MemRepo;
 use nessie_workspace::{Mount, OpenFlags, Options};
@@ -56,6 +56,14 @@ impl Repo for Probe {
     ) -> Result<Box<dyn Read + Send>, RepoError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.read(workspace, path)
+    }
+    fn read_side(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        self.inner.read_side(workspace, path, side)
     }
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
         if self.fail_apply.load(Ordering::SeqCst) {

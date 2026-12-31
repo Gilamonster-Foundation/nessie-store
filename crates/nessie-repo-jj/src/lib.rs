@@ -17,6 +17,8 @@
 //!   not on the trunk. Nothing else records it.
 //! - A **conflict** is stored in the commit by jj. Merging is jj's, so two
 //!   edits to different lines of one file combine.
+//!   The trunk's side of a conflict is what the workspace's base commit
+//!   holds at the path, and the incoming side is the other one jj added.
 //! - Commits are authored by the workspace's login and committed by the
 //!   server identity in [`JjConfig`].
 //!
@@ -50,7 +52,7 @@ mod writer;
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Workspace, WorkspaceId,
+    Side, Workspace, WorkspaceId,
 };
 use std::io::Read;
 use std::path::Path;
@@ -163,6 +165,17 @@ impl Repo for JjRepo {
         let (id, path) = (workspace.clone(), path.clone());
         self.writer
             .call(async move |volume| volume.read(&id, &path).await)
+    }
+
+    fn read_side(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        let (id, path) = (workspace.clone(), path.clone());
+        self.writer
+            .call(async move |volume| volume.read_side(&id, &path, side).await)
     }
 
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {

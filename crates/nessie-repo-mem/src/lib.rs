@@ -22,13 +22,13 @@ mod tree;
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Repo, RepoError,
-    RepoPath, Workspace, WorkspaceId,
+    RepoPath, Side, Workspace, WorkspaceId,
 };
 use state::State;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tree::Node;
+use tree::{Held, Node};
 
 /// One in-memory volume. See the crate documentation.
 pub struct MemRepo {
@@ -174,10 +174,32 @@ impl Repo for MemRepo {
         let tree = state.working_tree(workspace)?;
         match tree.get(path) {
             Some(Node::File { data, .. }) => Ok(Box::new(Cursor::new(Arc::clone(data)))),
-            Some(Node::Conflict) => Err(RepoError::Conflicted(path.clone())),
+            Some(Node::Conflict(_)) => Err(RepoError::Conflicted(path.clone())),
             Some(Node::Symlink(_)) => Err(RepoError::NotAFile(path.clone())),
             None if tree::is_dir(tree, path) => Err(RepoError::NotAFile(path.clone())),
             None => Err(RepoError::NotFound(path.clone())),
+        }
+    }
+
+    fn read_side(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        let state = self.lock();
+        let Some(Node::Conflict(sides)) = state.working_tree(workspace)?.get(path) else {
+            return Err(RepoError::NotFound(path.clone()));
+        };
+        let held = match side {
+            Side::Base => &sides.base,
+            Side::Trunk => &sides.trunk,
+            Side::Incoming => &sides.incoming,
+        };
+        match held {
+            Held::Leaf(Node::File { data, .. }) => Ok(Box::new(Cursor::new(Arc::clone(data)))),
+            Held::Nothing => Err(RepoError::NotFound(path.clone())),
+            Held::Dir | Held::Leaf(_) => Err(RepoError::NotAFile(path.clone())),
         }
     }
 
