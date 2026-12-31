@@ -95,6 +95,7 @@ cannot silently drift out of sync.
 | `nessie-store` | axum daemon: REST, config, auth, TLS, identity |
 | `nessie-nfsserve` | vendored, hardened userspace NFSv3 server |
 | `nessie-nfs` | embedded NFSv3 data plane |
+| `nessie-repo` | volume history contract: workspaces, a linear trunk, recorded conflicts, an operation log (no impls) |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:
