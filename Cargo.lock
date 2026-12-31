@@ -650,9 +650,9 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chacha20"
-version = "0.10.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d524456ba66e72eb8b115ff89e01e497f8e6d11d78b70b1aa13c0fbd97540a81"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
  "cipher 0.5.3",
@@ -1400,7 +1400,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2000,7 +2000,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.17.1",
+ "hashbrown 0.16.1",
 ]
 
 [[package]]
@@ -2777,7 +2777,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.4",
+ "socket2 0.5.10",
  "tokio",
  "tower-service",
  "tracing",
@@ -3765,7 +3765,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nessie-ac-conformance"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
  "nessie-cas-conformance",
@@ -3773,7 +3773,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-conformance"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
  "pyo3",
@@ -3783,7 +3783,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-core"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -3799,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-mem"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-ac-conformance",
  "nessie-backend-conformance",
@@ -3812,7 +3812,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-zfs"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "nessie-backend-conformance",
@@ -3825,14 +3825,14 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-conformance"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
 ]
 
 [[package]]
 name = "nessie-cas-disk"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
  "nessie-cas-conformance",
@@ -3840,7 +3840,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-peer"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "axum",
  "nessie-backend-core",
@@ -3855,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-store"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
  "nessie-backend-mem",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-merge"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-repo",
  "nessie-repo-mem",
@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-mtls"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "agent-mesh-protocol",
  "chrono",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-nfs"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "nessie-nfsserve",
@@ -3908,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-nfsserve"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-ontap-protocol"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "nessie-backend-core",
@@ -3935,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-reapi"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-backend-core",
  "nessie-backend-mem",
@@ -3950,21 +3950,21 @@ dependencies = [
 
 [[package]]
 name = "nessie-repo"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "nessie-repo-conformance"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-repo",
 ]
 
 [[package]]
 name = "nessie-repo-jj"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "futures",
  "jj-lib",
@@ -3975,7 +3975,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-repo-mem"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "nessie-repo",
  "nessie-repo-conformance",
@@ -3983,7 +3983,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-s3"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4001,7 +4001,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-sshd"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "nessie-repo",
@@ -4019,7 +4019,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-store"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "agent-mesh-protocol",
  "anyhow",
@@ -4077,7 +4077,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-workspace"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "ignore",
  "nessie-repo",
@@ -4617,9 +4617,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs1"
@@ -5097,7 +5097,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.6.4",
+ "socket2 0.5.10",
  "thiserror 2.0.28",
  "tokio",
  "tracing",
@@ -5136,9 +5136,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.4",
+ "socket2 0.5.10",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5670,7 +5670,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5737,7 +5737,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6535,10 +6535,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7318,7 +7318,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

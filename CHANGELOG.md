@@ -6,6 +6,12 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-31
+
+Versioned volumes over SSH: a `[[volume]]` with an `[sshd]` table is a folder that stock `sshfs` mounts, where
+every save becomes a git commit under the GitHub login that made it. Seven new crates. The minimum Rust version
+is 1.97.1.
+
 ### Added
 - **`nessie-repo`: the contract for a volume's history.** One `Repo` trait and its types. Each client works in
   its own workspace, whose working copy is a commit rewritten as files are saved. Finished changes land on a
