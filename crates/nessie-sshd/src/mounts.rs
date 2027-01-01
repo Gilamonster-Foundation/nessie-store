@@ -14,8 +14,8 @@ use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
 use tracing::error;
 
-/// The name of the one workspace a login has on a volume.
-const WORKSPACE: &str = "default";
+/// The name of the one workspace a login has on a volume over SFTP.
+pub(crate) const WORKSPACE: &str = "default";
 
 struct Live {
     volume: String,
@@ -23,10 +23,12 @@ struct Live {
     mount: Arc<Mount>,
 }
 
-/// What serves a volume's trunk as a tree.
+/// What serves a volume to clients with their own copy.
 pub(crate) struct Served {
     pub(crate) repo: Arc<dyn Repo>,
     pub(crate) trees: Arc<Trees>,
+    /// See [`Volume::finished`].
+    pub(crate) finished: Arc<dyn Fn(&WorkspaceId) + Send + Sync>,
 }
 
 /// The volumes of a server and every mount made on them so far.
@@ -84,9 +86,12 @@ impl Mounts {
 
     /// What serves `volume` as a tree. This does not look at any role.
     pub(crate) fn served(&self, volume: &str) -> Option<Served> {
+        let trees = self.trees.get(volume)?.clone();
+        let volume = self.volumes.get(volume)?;
         Some(Served {
-            repo: self.volumes.get(volume)?.repo.clone(),
-            trees: self.trees.get(volume)?.clone(),
+            repo: volume.repo.clone(),
+            trees,
+            finished: volume.finished.clone(),
         })
     }
 

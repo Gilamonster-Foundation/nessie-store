@@ -39,6 +39,8 @@ pub struct Trees {
     roots: PathBuf,
     /// One build at a time. Two would do the same work twice.
     building: Mutex<()>,
+    /// One submitted change at a time.
+    pub(crate) submitting: Mutex<()>,
 }
 
 impl Trees {
@@ -54,6 +56,7 @@ impl Trees {
             blobs: DiskCas::open(dir.join("blobs"))?,
             roots,
             building: Mutex::new(()),
+            submitting: Mutex::new(()),
         })
     }
 

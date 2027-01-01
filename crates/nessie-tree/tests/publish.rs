@@ -1,10 +1,10 @@
 //! A published tree against the library's own snapshot of the same files.
 
-use content_addressable::store::MemoryStore;
-use content_addressable::structures::dir_tree::{DirTreeError, Link, resolve, snapshot};
+use content_addressable::store::{MemoryStore, NodeStoreExt as _};
+use content_addressable::structures::dir_tree::{DirNode, DirTreeError, Link, resolve, snapshot};
 use nessie_repo::{Edit, EntryKind, LandOutcome, Repo, RepoPath, WorkspaceId};
 use nessie_repo_mem::MemRepo;
-use nessie_tree::{Nodes, Trees, digest};
+use nessie_tree::{Error, Nodes, Trees, apply, diff, digest};
 use std::io::{Cursor, Read};
 use std::path::Path;
 use tempfile::TempDir;
@@ -79,6 +79,7 @@ fn a_published_tree_is_the_snapshot_of_the_same_files() {
         (seed >> 16) % below
     };
     // Few names, so that files and directories often take each other's place.
+    let mut roots = vec![trees.publish(&volume.repo).expect("publish").root];
     let names = ["a", "a.txt", "b", "a/b", "a/b/c", "b/c.txt", "b/a/a"];
     for step in 0..120 {
         let name = names[next(7) as usize];
@@ -109,6 +110,15 @@ fn a_published_tree_is_the_snapshot_of_the_same_files() {
         let expected =
             content_addressable::ContentAddressable::content_id(&link).expect("the root's id");
         assert_eq!(published.root, expected, "step {step}, {name}");
+
+        // What differs between two roots, near or far, turns one into the other.
+        roots.push(published.root);
+        let other = roots[next(roots.len() as u32) as usize];
+        let mut nodes = Nodes(trees.blobs());
+        for (from, to) in [(other, published.root), (published.root, other)] {
+            let changes = diff(&nodes, &from, &to).expect("diff");
+            assert_eq!(apply(&mut nodes, Some(&from), &changes).expect("apply"), to);
+        }
 
         if step % 40 == 39 {
             let fresh = TempDir::new().expect("dir");
@@ -191,4 +201,26 @@ fn removing_the_last_file_leaves_the_empty_tree() {
     assert_ne!(trees.publish(&volume.repo).expect("publish").root, empty);
     volume.land(vec![remove("a")]);
     assert_eq!(trees.publish(&volume.repo).expect("publish").root, empty);
+}
+
+/// Forty nodes that name each other ten times over describe 10^40 files. And a
+/// tree can be deeper than a thread's stack.
+#[test]
+fn a_tree_that_describes_too_much_is_refused_and_not_listed() {
+    let mut store = MemoryStore::new();
+    let empty = apply(&mut store, None, &[]).expect("the empty tree");
+    for (names, depth) in [(10, 40), (1, 100_000)] {
+        let mut link = Link::Symlink {
+            target: b"x".to_vec(),
+        };
+        for _ in 0..depth {
+            let entries = (0..names).map(|n| (format!("{n}"), link.clone()));
+            let node = DirNode::new(entries).expect("a node");
+            let id = store.put_node(&node).expect("put");
+            link = Link::Dir { id };
+        }
+        let root = store.put_node(&link).expect("put");
+        let refused = diff(&store, &empty, &root);
+        assert!(matches!(refused, Err(Error::TooLarge)), "{names} x {depth}");
+    }
 }

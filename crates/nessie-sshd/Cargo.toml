@@ -10,6 +10,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+content-addressable = { workspace = true }
+nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
 nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
 nessie-tree = { path = "../nessie-tree", version = "0.5.1" }
 nessie-workspace = { path = "../nessie-workspace", version = "0.5.1" }
@@ -26,7 +28,6 @@ tracing = { workspace = true }
 rand = "0.10"
 
 [dev-dependencies]
-content-addressable = { workspace = true }
 nessie-merge = { path = "../nessie-merge", version = "0.5.1" }
 nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
 tempfile = "3"

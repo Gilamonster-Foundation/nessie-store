@@ -65,5 +65,5 @@ pub use path::{RepoPath, WorkspaceId};
 pub use repo::Repo;
 pub use types::{
     CommitInfo, CommitRef, Conflict, Delta, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned,
-    Side, Sides, Verdict, Workspace,
+    Side, Sides, Verdict, Workspace, describe,
 };

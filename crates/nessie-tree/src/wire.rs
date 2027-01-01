@@ -6,6 +6,12 @@
 //! ```text
 //! ssh HOST nefs/0 root VOLUME trunk      the trunk commit and its root
 //! ssh HOST nefs/0 get VOLUME < IDS       the bytes each id names
+//! ssh HOST nefs/0 have VOLUME < IDS      which of them the server lacks
+//! ssh HOST nefs/0 put VOLUME < PARTS     store nodes and contents
+//! ssh HOST nefs/0 submit VOLUME WORKSPACE CHANGE
+//!                                        take a change that is stored
+//! ssh HOST nefs/0 status VOLUME WORKSPACE < IDS
+//!                                        which of these changes have landed
 //! ```
 //!
 //! The number after `nefs/` is [`VERSION`]. A server refuses a version it does
@@ -19,6 +25,19 @@
 //! A list of ids goes to the command's input, one to a line, at most
 //! [`MAX_LIST`] bytes of it. The server reads the whole list before it answers,
 //! so a client may write all of it and then read.
+//!
+//! # Sending a change
+//!
+//! A client makes a [`Change`](crate::Change), asks `have` for the change, the
+//! nodes and the contents that are new, sends with `put` those the server
+//! lacks, and then names the change in `submit`. A connection that drops on the
+//! way commits nothing, and the next `have` says what is left to send. A
+//! `submit` may be repeated: a change is taken once. `put` takes [`Part`]s as
+//! `get` sends them. `WORKSPACE` names the client's own copy, such as
+//! `laptop`, and not `default`, which is the login's workspace over SFTP.
+//!
+//! [`Code::Busy`] means the change before this one has not landed yet. Landing
+//! takes moments, so the client waits a little and sends the same again.
 //!
 //! Nothing that arrives is trusted: whoever receives a part checks it against
 //! its id. An answer that stops short is an error, whatever its status.
@@ -73,6 +92,18 @@ pub enum Code {
     Request,
     /// The volume does not exist, or the login has no role on it.
     Volume,
+    /// The login may look at the volume and not change it.
+    Role,
+    /// The server lacks a part of the change. `have` says which.
+    Missing,
+    /// The change was made from a commit the server cannot start from. The
+    /// client must take the trunk again.
+    Base,
+    /// The change before this one has not landed, or was made from another
+    /// commit.
+    Previous,
+    /// An earlier change has yet to land. Send the same again in a moment.
+    Busy,
     /// The server failed. The same request may work later.
     Server,
 }
@@ -112,6 +143,49 @@ pub struct Part {
     /// How many bytes follow the line. Absent if there is no such content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+}
+
+/// The answer to `have`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Missing {
+    /// The ids asked about that the server has nothing for.
+    pub missing: Vec<Id>,
+}
+
+/// The answer to `put`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stored {
+    /// How many parts are stored: all that were sent.
+    pub stored: usize,
+}
+
+/// The answer to `submit`: the change is the server's now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accepted {
+    /// The trunk commit it landed as, if it has landed already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<String>,
+}
+
+/// The answer to `status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The trunk commit.
+    pub commit: String,
+    /// Whether the workspace has a change that was taken and has not landed.
+    pub pending: bool,
+    /// The changes asked about that have landed.
+    pub landed: Vec<Landed>,
+}
+
+/// One change that landed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Landed {
+    /// The change.
+    pub change: ContentId,
+    /// The trunk commit it landed as. Where it met a conflict, the volume's own
+    /// commit that settles it comes after this one.
+    pub commit: String,
 }
 
 /// The BLAKE3 hash in an id of a node or of a content, the two kinds of id a

@@ -24,7 +24,16 @@
 //! newest trunk commit already published and applies what
 //! [`Repo::diff`](nessie_repo::Repo::diff) says has changed since, so the cost
 //! grows with the change, not with the volume. [`apply`] is that step on its
-//! own, for a client that makes a tree from its own edits.
+//! own, for a client that makes a tree from its own edits. [`diff`] is the
+//! other way around.
+//!
+//! # Taking changes
+//!
+//! A client that worked on its own copy sends a [`Change`]: the trunk commit it
+//! started from, and the tree it made. [`Trees::submit`] turns that into edits
+//! and has the volume combine them with its trunk. The id of a change that
+//! landed is in the description of its commit, and nowhere else, so what the
+//! server says it took can never differ from what it holds.
 //!
 //! [`DirNode`]: content_addressable::structures::dir_tree::DirNode
 //! [`Link`]: content_addressable::structures::dir_tree::Link
@@ -33,13 +42,17 @@
 #![deny(missing_docs)]
 
 mod apply;
+mod diff;
 mod nodes;
 mod publish;
+mod submit;
 pub mod wire;
 
 pub use apply::apply;
+pub use diff::diff;
 pub use nodes::{Nodes, digest};
 pub use publish::{Published, Trees};
+pub use submit::{Change, Refused};
 
 use content_addressable::store::StoreError;
 use content_addressable::structures::dir_tree::DirTreeError;
@@ -68,6 +81,12 @@ pub enum Error {
     /// A trunk commit holds a conflict, which the contract rules out.
     #[error("{0}: a trunk commit cannot hold a conflict")]
     Conflicted(RepoPath),
+    /// Two trees differ in more than is looked at, or are too deep.
+    #[error("the tree is too deep, or differs in too much")]
+    TooLarge,
+    /// A change was not taken.
+    #[error(transparent)]
+    Refused(#[from] Refused),
     /// The record of published commits could not be read or written.
     #[error("the record of published trees: {0}")]
     Io(#[from] std::io::Error),
