@@ -212,7 +212,7 @@ fn mount(folder: &Path, every: Duration) -> Result<(), Error> {
     let served = runtime.block_on(nessie_nefs::serve(drive.clone()))?;
     let options = format!(
         "vers=3,tcp,port={0},mountport={0},locallocks,noresvport,soft,intr,timeo=100,retrans=3,\
-         rsize=1048576,wsize=1048576,rdirplus,actimeo=2,nobrowse",
+         rsize=1048576,wsize=1048576,rdirplus,actimeo=2",
         served.port
     );
     let mounted = Command::new("/sbin/mount_nfs")

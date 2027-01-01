@@ -50,7 +50,7 @@ nefs status ~/notes
 ```
 
 Nothing else has to be installed, and no administrator password is needed: `nefs` is an NFS server for this one
-machine, and macOS mounts it.
+machine, and macOS mounts it. Finder shows it with the other drives.
 
 - **Offline**, everything that was read before or is pinned can be read, and everything can be listed, written, moved
   and deleted. Reading a file that is not here is an error at once.
