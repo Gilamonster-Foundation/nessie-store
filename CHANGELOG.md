@@ -16,6 +16,12 @@ All notable changes to nessie-store are documented here. The format follows
   `nessie_tree::wire`, and version 0 may change from release to release. A volume's first `root` stores every file
   of the trunk a second time, under `trees/` in the data directory. Every other command is still refused.
 
+### Changed
+- **`nessie-repo`: `Repo::submit` takes a change made away from the volume.** It is given the trunk commit the author
+  worked from and what they had already submitted from there, and meets the trunk from that point. A path changed on
+  both sides is a conflict, and nothing newer is overwritten. `RepoError` gains `Busy`. This breaks implementors of
+  `Repo`, which gain one method.
+
 ## [0.5.1] — 2027-01-01
 
 Two people can edit one file and both edits are kept. The on-disk formats are unchanged. The `Repo` contract gained

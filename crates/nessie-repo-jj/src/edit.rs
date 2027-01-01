@@ -35,7 +35,7 @@ pub(crate) enum Staged {
 ///
 /// ponytail: a written file is held in memory until its batch is applied.
 /// Spool to a file when writes outgrow memory.
-pub(crate) fn stage(edit: Edit) -> Result<Staged> {
+fn stage(edit: Edit) -> Result<Staged> {
     Ok(match edit {
         Edit::Write {
             path,
@@ -54,6 +54,10 @@ pub(crate) fn stage(edit: Edit) -> Result<Staged> {
         Edit::Remove { path } => Staged::Remove { path },
         Edit::Rename { from, to } => Staged::Rename { from, to },
     })
+}
+
+pub(crate) fn stage_all(edits: Vec<Edit>) -> Result<Vec<Staged>> {
+    edits.into_iter().map(stage).collect()
 }
 
 fn refuse_root(path: &RepoPath, verb: &str) -> Result<()> {
@@ -150,8 +154,19 @@ async fn rename(tree: MergedTree, from: &RepoPath, to: &RepoPath) -> Result<Merg
     move_entry(&tree, from, to).await
 }
 
+/// Apply `edits` in order.
+pub(crate) async fn apply_all(mut tree: MergedTree, edits: Vec<Staged>) -> Result<MergedTree> {
+    for edit in edits {
+        tree = apply(tree, edit).await?;
+    }
+    // An edit over a conflicted path leaves that path the same on every
+    // side. Resolving folds such sides away, so that a tree with no
+    // conflict left is stored as a plain tree.
+    tree.resolve().await.map_err(backend)
+}
+
 /// Apply one edit to `tree` and return the tree it makes.
-pub(crate) async fn apply(tree: MergedTree, edit: Staged) -> Result<MergedTree> {
+async fn apply(tree: MergedTree, edit: Staged) -> Result<MergedTree> {
     let store = tree.store().clone();
     match edit {
         Staged::Write {

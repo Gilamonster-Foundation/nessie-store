@@ -190,6 +190,41 @@ impl State {
         Ok(())
     }
 
+    /// Refuse a workspace that holds a change of its own.
+    pub(crate) fn check_idle(&self, id: &WorkspaceId) -> Result<(), RepoError> {
+        let slot = self.slot(id)?;
+        let saved = self.commit(&slot.working_copy)?.tree != self.commit(&slot.base)?.tree;
+        if slot.pending.is_some() || saved {
+            return Err(RepoError::Busy(id.clone()));
+        }
+        Ok(())
+    }
+
+    /// Make what turned `seen` into `made` the pending change of an idle
+    /// workspace, on the current trunk.
+    pub(crate) fn submit(
+        &mut self,
+        id: &WorkspaceId,
+        seen: &Tree,
+        made: &Tree,
+        description: &str,
+    ) -> Result<(), RepoError> {
+        let trunk = self.trunk.clone();
+        let tree = Arc::new(tree::merge(seen, &self.commit(&trunk)?.tree, made));
+        let (change, fresh) = (self.mint_change(), self.mint_change());
+        let base = Some(trunk.clone());
+        let sealed = self.add_commit(change, base, id.login(), description, Arc::clone(&tree));
+        let working_copy = self.add_commit(fresh, Some(sealed.clone()), id.login(), "", tree);
+        let slot = Slot {
+            base: trunk,
+            pending: Some(sealed),
+            working_copy,
+        };
+        self.workspaces.insert(id.clone(), slot);
+        self.log(format!("submit {id}: {description}"));
+        Ok(())
+    }
+
     pub(crate) fn rebase(&mut self, id: &WorkspaceId) -> Result<(), RepoError> {
         let slot = self.slot(id)?.clone();
         if slot.base == self.trunk {

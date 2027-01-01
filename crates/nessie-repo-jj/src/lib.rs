@@ -197,10 +197,7 @@ impl Repo for JjRepo {
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
         // Content is read here, on the caller's thread, so a slow reader holds
         // up nobody else's request.
-        let staged = edits
-            .into_iter()
-            .map(edit::stage)
-            .collect::<Result<Vec<_>, _>>()?;
+        let staged = edit::stage_all(edits)?;
         let id = workspace.clone();
         self.writer
             .call(async move |volume| volume.apply(&id, staged).await)
@@ -245,6 +242,20 @@ impl Repo for JjRepo {
                 .reconcile(&id, &expected, verdicts, &description)
                 .await
         })
+    }
+
+    fn submit(
+        &self,
+        workspace: &WorkspaceId,
+        base: &CommitId,
+        before: Vec<Edit>,
+        edits: Vec<Edit>,
+        description: &str,
+    ) -> Result<Workspace, RepoError> {
+        let (before, edits) = (edit::stage_all(before)?, edit::stage_all(edits)?);
+        let (id, base, description) = (workspace.clone(), base.clone(), description.to_owned());
+        self.writer
+            .call(async move |volume| volume.submit(&id, &base, before, edits, &description).await)
     }
 
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {

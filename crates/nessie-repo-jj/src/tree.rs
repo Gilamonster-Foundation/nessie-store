@@ -190,7 +190,7 @@ impl Volume {
     }
 
     /// The tree of any commit the volume holds.
-    async fn tree_of(&self, id: &api::CommitId) -> Result<MergedTree> {
+    pub(crate) async fn tree_of(&self, id: &api::CommitId) -> Result<MergedTree> {
         let store = self.repo.store();
         let commit = CommitId::from_bytes(id.as_bytes());
         // jj's own root commit is no commit of the volume's.
