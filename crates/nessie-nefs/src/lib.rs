@@ -1,4 +1,9 @@
-//! A volume as a plain local folder, for work that must not depend on a network.
+//! A volume on the user's own machine, for work that must not depend on a
+//! network: as a plain folder ([`Copy`]) or as a mounted drive ([`Drive`]).
+//!
+//! Both keep a journal of the trees, the contents and the changes that
+//! wait, and send and fetch the same way. A drive fetches a content when it is
+//! first read, and [`serve`] shows it to the system over NFS.
 //!
 //! [`Copy::create`] fetches a volume into an empty folder. From then on the
 //! files are ordinary files: reading, listing and saving never touch the

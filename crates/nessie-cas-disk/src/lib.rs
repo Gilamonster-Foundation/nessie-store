@@ -46,7 +46,7 @@ fn io_err(what: &str, e: std::io::Error) -> BackendError {
 impl DiskCas {
     /// Open (creating if needed) a store at `root`, discarding any uncommitted
     /// `tmp/` writes left by a previous run and settling any `<hex>.reclaimN`
-    /// sibling an earlier release left behind (see [`settle_legacy_siblings`](Self::settle_legacy_siblings)).
+    /// sibling an earlier release left behind (see `settle_legacy_siblings`).
     ///
     /// # Errors
     ///
