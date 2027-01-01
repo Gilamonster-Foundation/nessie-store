@@ -15,12 +15,12 @@ use anyhow::Context as _;
 use nessie_merge::{Land, Report, Wake};
 use nessie_repo::Repo;
 use nessie_repo_jj::{JjConfig, JjRepo};
-use nessie_sshd::{GitHubKeys, Role, Server, Volume};
+use nessie_sshd::{Flusher, GitHubKeys, Role, Server, Volume};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_blocking};
@@ -193,18 +193,17 @@ fn log_report(volume: &str, report: &Report) {
     }
 }
 
-/// Open one volume and start its merge loop. Returns what the SSH face needs,
-/// the loop's waker and the loop's thread.
-fn start_volume(
-    planned: PlannedVolume,
-) -> anyhow::Result<(Volume, Sender<Wake>, std::thread::JoinHandle<()>)> {
+/// A volume that is open, with the two ends of its merge loop's wake-ups.
+struct Opened {
+    volume: Volume,
+    wake: Sender<Wake>,
+    woken: Receiver<Wake>,
+}
+
+/// Open one volume. Its merge loop starts once the SSH face is bound.
+fn open(planned: PlannedVolume) -> anyhow::Result<Opened> {
     let repo = open_volume(&planned)?;
     let (wake, woken) = mpsc::channel();
-    let (merging, name) = (repo.clone(), planned.name.clone());
-    let thread = std::thread::Builder::new()
-        .name(format!("nessie-merge-{name}"))
-        .spawn(move || nessie_merge::run(&*merging, &woken, |report| log_report(&name, report)))
-        .context("starting a merge loop")?;
     // Land whatever was finished before the last shutdown.
     drop(wake.send(Wake::Changed));
     let finished = wake.clone();
@@ -215,7 +214,33 @@ fn start_volume(
         // The loop is gone only at shutdown, when nothing is left to wake.
         finished: Arc::new(move |workspace| drop(finished.send(Wake::Finished(workspace.clone())))),
     };
-    Ok((volume, wake, thread))
+    Ok(Opened {
+        volume,
+        wake,
+        woken,
+    })
+}
+
+/// Start a volume's merge loop on a thread of its own. Before the loop
+/// rebases a workspace it has `flush` put that workspace's saves into the
+/// repository, so a save made before the trunk moved is rebased with it.
+fn merge(
+    name: String,
+    repo: Arc<dyn Repo>,
+    woken: Receiver<Wake>,
+    flush: Flusher,
+) -> anyhow::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(format!("nessie-merge-{name}"))
+        .spawn(move || {
+            nessie_merge::run(
+                &*repo,
+                &woken,
+                |workspace| flush(&name, workspace),
+                |report| log_report(&name, report),
+            );
+        })
+        .context("starting a merge loop")
 }
 
 /// Open every volume, start its merge loop, and bind the SSH face.
@@ -235,21 +260,30 @@ pub async fn start(plan: Plan) -> anyhow::Result<Started> {
     let opened = spawn_blocking(move || {
         volumes
             .into_iter()
-            .map(start_volume)
+            .map(open)
             .collect::<anyhow::Result<Vec<_>>>()
     })
     .await
     .context("opening the volumes")??;
-    let (mut served, mut wakes, mut merging) = (Vec::new(), Vec::new(), Vec::new());
-    for (volume, wake, thread) in opened {
+    let (mut served, mut wakes, mut loops) = (Vec::new(), Vec::new(), Vec::new());
+    for Opened {
+        volume,
+        wake,
+        woken,
+    } in opened
+    {
         tracing::info!(volume = %volume.name, logins = volume.access.len(), "volume open");
+        loops.push((volume.name.clone(), volume.repo.clone(), woken));
         served.push(volume);
         wakes.push(wake);
-        merging.push(thread);
     }
 
     let keys = Arc::new(GitHubKeys::with_base(keys_url));
     let server = Server::bind(sshd, served, keys).await.context("[sshd]")?;
+    let mut merging = Vec::new();
+    for (name, repo, woken) in loops {
+        merging.push(merge(name, repo, woken, server.flusher())?);
+    }
     let addr = server.local_addr();
     tracing::info!(%addr, "SSH face listening (SFTP only)");
     let (stop, stopped) = oneshot::channel::<()>();

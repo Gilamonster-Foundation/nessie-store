@@ -23,11 +23,17 @@ pub enum Wake {
 ///
 /// Each wake-up runs one [`pass`]. Wake-ups that queued while a pass ran are
 /// taken together, so a burst of finishes costs one pass and keeps its order.
-/// `observe` is called with every report that is not quiet. Failures are also
-/// logged through `tracing`, and never end the loop.
+/// `flush` is handed to every pass: see [`pass`]. `observe` is called with
+/// every report that is not quiet. Failures are also logged through
+/// `tracing`, and never end the loop.
 ///
 /// This blocks. Run it on a thread of its own.
-pub fn run(repo: &dyn Repo, wake: &Receiver<Wake>, mut observe: impl FnMut(&Report)) {
+pub fn run(
+    repo: &dyn Repo,
+    wake: &Receiver<Wake>,
+    flush: impl Fn(&WorkspaceId),
+    mut observe: impl FnMut(&Report),
+) {
     while let Ok(first) = wake.recv() {
         let mut finished = Vec::new();
         let mut maintain = false;
@@ -38,7 +44,7 @@ pub fn run(repo: &dyn Repo, wake: &Receiver<Wake>, mut observe: impl FnMut(&Repo
                 Wake::Maintain => maintain = true,
             }
         }
-        match pass(repo, &finished, SystemTime::now()) {
+        match pass(repo, &finished, SystemTime::now(), &flush) {
             Ok(report) => {
                 for failure in &report.failed {
                     tracing::error!(workspace = %failure.workspace, error = %failure.error, "merge pass skipped a workspace");

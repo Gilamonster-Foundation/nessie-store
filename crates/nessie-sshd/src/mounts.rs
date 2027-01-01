@@ -188,6 +188,23 @@ impl Mounts {
         }
     }
 
+    /// Flush the mount of one workspace, if it has one. For the merge loop,
+    /// just before it rebases the workspace. This blocks.
+    pub(crate) fn flush_one(&self, volume: &str, workspace: &WorkspaceId) {
+        let key = (volume.to_owned(), workspace.login().to_owned());
+        let live = {
+            let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+            live.get(&key).cloned()
+        };
+        let Some(live) = live.filter(|live| live.workspace == *workspace) else {
+            return; // no spool, so nothing is waiting in one
+        };
+        if let Err(e) = live.mount.flush() {
+            // The save stays in the spool and goes with the next flush.
+            error!(%volume, %workspace, error = %e, "could not flush a workspace before its rebase");
+        }
+    }
+
     /// Flush every mount, so that nothing a client saved is left only in a spool.
     pub(crate) async fn flush(&self) {
         for live in self.all() {

@@ -4,6 +4,7 @@ use crate::login::Logins;
 use crate::mounts::Mounts;
 use crate::session::{Connection, Shared};
 use crate::{Config, Error, KeySource, Volume};
+use nessie_repo::WorkspaceId;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::{Algorithm, PrivateKey};
 use russh::server::Server as _;
@@ -44,6 +45,9 @@ const MAX_CHANNELS: usize = 16;
 /// go and normally are gone at once. After this the mounts are flushed
 /// anyway, without what a stuck connection still holds open.
 const DRAIN_HANG_GUARD: Duration = Duration::from_secs(10);
+
+/// Flushes one workspace's mount. See [`Server::flusher`].
+pub type Flusher = Arc<dyn Fn(&str, &WorkspaceId) + Send + Sync>;
 
 /// An SFTP server that is bound and ready to [`run`](Server::run).
 pub struct Server {
@@ -131,6 +135,29 @@ impl Server {
                 started: SystemTime::now(),
             }),
             tick: config.tick,
+        })
+    }
+
+    /// A way to flush one workspace's mount: everything its client has saved
+    /// goes from the spool into the repository's working copy. The arguments
+    /// are the volume's name and the workspace. A workspace nobody has mounted
+    /// has no spool, and the call does nothing.
+    ///
+    /// Give this to the volume's merge loop, to call just before it rebases a
+    /// workspace. A save still in the spool at that point would otherwise be
+    /// written over whatever the rebase brought in. The call blocks, so it
+    /// belongs on a thread that may.
+    ///
+    /// It holds the server's mounts weakly. A merge loop ends when the last
+    /// sender of its wake-ups is dropped, and the mounts own one. Once the
+    /// server is gone the call does nothing: a stopped server has flushed.
+    #[must_use]
+    pub fn flusher(&self) -> Flusher {
+        let mounts = Arc::downgrade(&self.shared.mounts);
+        Arc::new(move |volume, workspace| {
+            if let Some(mounts) = mounts.upgrade() {
+                mounts.flush_one(volume, workspace);
+            }
         })
     }
 

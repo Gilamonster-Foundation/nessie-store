@@ -50,8 +50,11 @@ trunk plus the login's own unlanded work.
   - One side removed the path and the other changed it: the changed file stays.
 
   Nobody is refused and nobody waits. To merge the two by hand, edit one file and delete the
-  other. This covers two changes that were both committed before either landed. See the limits
-  for a save that was not.
+  other.
+- **A save in the spool counts.** Before the loop rebases a workspace it takes that login's
+  saves out of the spool and into the working copy, so a save made before the trunk moved
+  conflicts with it like any other. A working copy that conflicts is committed and reconciled
+  at once, without waiting for `quiet_secs`.
 - **Following.** After a landing the loop rebases every other workspace, so other people's
   commits appear in a mount with nobody asking.
 - **Ignored files.** `.DS_Store`, `._*`, editor swap and backup files and the like stay in the
@@ -124,11 +127,8 @@ served as its pointer file.** Nothing is smudged.
 ## Limits of phase 1
 
 - Reconciling has one built-in rule, keep both. Rules a volume writes for itself are phase 2.
-- **A save still in the spool does not conflict.** A save waits in the spool for `quiet_secs`
-  before it is committed. If someone else's change to the same file lands in that time, the
-  save is committed on top of it and replaces it, with no sibling. The replaced version is in
-  history only. Until this is fixed, two logins editing one file within `quiet_secs` of each
-  other usually end this way.
+- A file still open for writing when someone else's change to it lands does not conflict. When
+  it is closed it is committed on top and replaces the other version, which stays in history.
 - A file's modified time does not move when a landing rewrites it under an open editor, so the
   editor may not notice, and its next save puts the old text back over the new. Both are still
   in history.

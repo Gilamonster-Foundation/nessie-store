@@ -46,4 +46,4 @@ mod sftp;
 pub use config::{Config, Role, Volume};
 pub use error::Error;
 pub use keys::{GitHubKeys, KeySource};
-pub use server::Server;
+pub use server::{Flusher, Server};

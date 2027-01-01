@@ -59,11 +59,26 @@ enum Step {
 
 /// Rebase one workspace onto the trunk and land its pending change, with a
 /// verdict for each conflict it holds.
-fn step(repo: &dyn Repo, id: &WorkspaceId, now: SystemTime) -> Result<Step, RepoError> {
+fn step(
+    repo: &dyn Repo,
+    id: &WorkspaceId,
+    now: SystemTime,
+    flush: &dyn Fn(&WorkspaceId),
+) -> Result<Step, RepoError> {
     let trunk = repo.trunk()?;
+    // What the workspace's client has saved goes into the working copy
+    // first. A save made before the trunk moved must be rebased with the
+    // rest, or it would be written over the trunk's newer file afterwards
+    // and replace it without a conflict.
+    flush(id);
     // A rebase of a workspace already on the trunk changes nothing and logs
     // nothing, so there is no need to check first.
-    let workspace = repo.rebase(id)?;
+    let mut workspace = repo.rebase(id)?;
+    if !workspace.conflicts.is_empty() {
+        // Sealed now and not at the end of the client's quiet period: until
+        // then the conflicted path could not be read.
+        workspace = repo.finish(id, &sealed_early(&workspace))?;
+    }
     if workspace.pending.is_none() {
         return Ok(Step::Settled);
     }
@@ -76,6 +91,20 @@ fn step(repo: &dyn Repo, id: &WorkspaceId, now: SystemTime) -> Result<Step, Repo
         | LandOutcome::TrunkMoved { .. }
         | LandOutcome::NotFastForward => Step::Settled,
     })
+}
+
+/// The description of a change the pass sealed because it conflicts.
+fn sealed_early(workspace: &Workspace) -> String {
+    let paths: Vec<&str> = workspace
+        .conflicts
+        .iter()
+        .map(|c| c.path.as_str())
+        .collect();
+    format!(
+        "{} file(s) changed here and on the trunk\n\n{}",
+        paths.len(),
+        paths.join("\n")
+    )
 }
 
 /// Land a change that holds conflicts, with the built-in verdict for each.
@@ -119,14 +148,24 @@ fn settle(
 /// tried again, so one pass leaves nothing behind that could have landed.
 ///
 /// `now` goes into the name of a file that keeps the losing side of a
-/// conflict. A pass over a volume where nothing can move changes nothing and
-/// logs nothing.
+/// conflict. `flush` is called with a workspace just before it is rebased,
+/// and must put everything its client has saved into the working copy. A
+/// working copy that then conflicts with the trunk is sealed and reconciled
+/// in this pass, without waiting for its client to finish.
+///
+/// A pass over a volume where nothing can move changes nothing and logs
+/// nothing.
 ///
 /// # Errors
 ///
 /// [`RepoError`] only if the volume cannot list its workspaces. A failure
 /// inside one workspace goes into [`Report::failed`] and the pass continues.
-pub fn pass(repo: &dyn Repo, first: &[WorkspaceId], now: SystemTime) -> Result<Report, RepoError> {
+pub fn pass(
+    repo: &dyn Repo,
+    first: &[WorkspaceId],
+    now: SystemTime,
+    flush: &dyn Fn(&WorkspaceId),
+) -> Result<Report, RepoError> {
     let mut report = Report::default();
     let mut settled: Vec<WorkspaceId> = Vec::new();
     // Each round lands at least one change or ends the pass, and a workspace
@@ -144,7 +183,7 @@ pub fn pass(repo: &dyn Repo, first: &[WorkspaceId], now: SystemTime) -> Result<R
         });
         let mut moved = false;
         for workspace in &workspaces {
-            match step(repo, &workspace.id, now) {
+            match step(repo, &workspace.id, now, flush) {
                 Ok(Step::Settled) => {}
                 Ok(Step::Landed(trunk)) => {
                     moved = true;

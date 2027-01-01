@@ -23,5 +23,6 @@ tracing = { workspace = true }
 rand = "0.10"
 
 [dev-dependencies]
+nessie-merge = { path = "../nessie-merge", version = "0.5.0" }
 nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.0" }
 tempfile = "3"

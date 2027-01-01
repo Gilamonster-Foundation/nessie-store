@@ -4005,6 +4005,7 @@ name = "nessie-sshd"
 version = "0.5.0"
 dependencies = [
  "bytes",
+ "nessie-merge",
  "nessie-repo",
  "nessie-repo-mem",
  "nessie-workspace",
