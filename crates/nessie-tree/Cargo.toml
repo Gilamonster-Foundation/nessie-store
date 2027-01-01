@@ -11,11 +11,11 @@ homepage.workspace = true
 
 [dependencies]
 content-addressable = { workspace = true }
-nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.0" }
-nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.0" }
-nessie-repo = { path = "../nessie-repo", version = "0.5.0" }
+nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
+nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.1" }
+nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.0" }
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
 tempfile = "3"
