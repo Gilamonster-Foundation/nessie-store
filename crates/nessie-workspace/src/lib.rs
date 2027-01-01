@@ -69,7 +69,7 @@ use handles::Open;
 use ignore::gitignore::Gitignore;
 use nessie_repo::{ChangeId, Repo, RepoPath, WorkspaceId};
 use spool::Spool;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -96,8 +96,6 @@ struct State {
     mtimes: HashMap<RepoPath, SystemTime>,
     /// While a flush waits for the repository: the paths written meanwhile.
     in_flight: Option<HashSet<RepoPath>>,
-    /// The paths flushed since the last finish.
-    changed: BTreeSet<RepoPath>,
     /// Whether anything was written or removed since the last tick.
     touched: bool,
     /// The tick that last saw a write. `None` when there is nothing to finish.
@@ -122,8 +120,7 @@ impl Mount {
     ///
     /// The workspace is created if the volume does not have it. The spool is
     /// created if it is missing. If it is there, everything in it is taken
-    /// over: unflushed files, removals, and the list of what was flushed but
-    /// not finished.
+    /// over: unflushed files and removals.
     ///
     /// # Errors
     ///
@@ -142,7 +139,6 @@ impl Mount {
             next_handle: 0,
             mtimes: HashMap::new(),
             in_flight: None,
-            changed: spool.load_changed(),
             // The spool may hold work from before a restart. Saying so costs
             // one look at it after the first quiet period.
             touched: true,

@@ -29,6 +29,8 @@
 //!   author saved it, then one commit by the volume that applies a
 //!   [`Verdict`] to each conflicted path. Both reach the trunk in one move, so
 //!   every side of the conflict is in the trunk's history.
+//! - [`Repo::diff`] and [`Repo::read_at`] look at commits, not at a workspace:
+//!   what differs between two of them, and what a file held in one.
 //! - Every call that changes the repository is one entry in the **operation
 //!   log**. A call that changes nothing records nothing.
 //!
@@ -62,6 +64,6 @@ pub use ids::{ChangeId, CommitId, OperationId};
 pub use path::{RepoPath, WorkspaceId};
 pub use repo::Repo;
 pub use types::{
-    CommitInfo, CommitRef, Conflict, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Side,
-    Sides, Verdict, Workspace,
+    CommitInfo, CommitRef, Conflict, Delta, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned,
+    Side, Sides, Verdict, Workspace,
 };

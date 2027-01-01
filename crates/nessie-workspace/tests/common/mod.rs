@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use nessie_repo::{
-    CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Side, Verdict, Workspace, WorkspaceId,
+    CommitId, CommitInfo, Delta, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError,
+    RepoPath, Side, Verdict, Workspace, WorkspaceId,
 };
 use nessie_repo_mem::MemRepo;
 use nessie_workspace::{Mount, OpenFlags, Options};
@@ -64,6 +64,16 @@ impl Repo for Probe {
         side: Side,
     ) -> Result<Box<dyn Read + Send>, RepoError> {
         self.inner.read_side(workspace, path, side)
+    }
+    fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError> {
+        self.inner.diff(from, to)
+    }
+    fn read_at(
+        &self,
+        commit: &CommitId,
+        path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        self.inner.read_at(commit, path)
     }
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
         if self.fail_apply.load(Ordering::SeqCst) {

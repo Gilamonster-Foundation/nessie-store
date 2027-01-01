@@ -51,8 +51,8 @@ mod volume;
 mod writer;
 
 use nessie_repo::{
-    CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Side, Verdict, Workspace, WorkspaceId,
+    CommitId, CommitInfo, Delta, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError,
+    RepoPath, Side, Verdict, Workspace, WorkspaceId,
 };
 use std::io::Read;
 use std::path::Path;
@@ -176,6 +176,22 @@ impl Repo for JjRepo {
         let (id, path) = (workspace.clone(), path.clone());
         self.writer
             .call(async move |volume| volume.read_side(&id, &path, side).await)
+    }
+
+    fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError> {
+        let (from, to) = (from.cloned(), to.clone());
+        self.writer
+            .call(async move |volume| volume.diff(from.as_ref(), &to).await)
+    }
+
+    fn read_at(
+        &self,
+        commit: &CommitId,
+        path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        let (commit, path) = (commit.clone(), path.clone());
+        self.writer
+            .call(async move |volume| volume.read_at(&commit, &path).await)
     }
 
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {

@@ -121,6 +121,16 @@ pub enum EntryKind {
     Conflict,
 }
 
+/// One path that differs between two commits. See [`Repo::diff`](crate::Repo::diff).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delta {
+    /// The path of a file, a link or a conflict. Never a directory.
+    pub path: RepoPath,
+    /// What the later commit holds there, or `None` if it holds nothing, or a
+    /// directory. What is in that directory has deltas of its own.
+    pub now: Option<EntryKind>,
+}
+
 /// One change to a workspace's working copy. See [`Repo::apply`](crate::Repo::apply).
 pub enum Edit {
     /// Create or replace a file with the bytes read from `contents`. Parent

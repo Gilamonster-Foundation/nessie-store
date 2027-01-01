@@ -5,7 +5,6 @@
 //!   A marker at a directory's path covers everything under it.
 //! - `meta/<path>`: what an `upper` file is besides a plain file: `l` for a
 //!   symbolic link (the upper file holds the target), `x` for executable.
-//! - `changed`: the paths flushed since the last finish, for the description.
 //!
 //! Nothing here creates or follows a real symbolic link, and nothing reads a
 //! permission bit, so the layout is the same on every platform and a path from
@@ -13,7 +12,6 @@
 
 use crate::error::Error;
 use nessie_repo::RepoPath;
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -47,7 +45,6 @@ pub(crate) struct Spool {
     pub(crate) meta: PathBuf,
     /// Where a copy from the repository is built before it is moved into `upper`.
     pub(crate) scratch: PathBuf,
-    changed: PathBuf,
 }
 
 impl Spool {
@@ -58,7 +55,6 @@ impl Spool {
             gone: root.join("gone"),
             meta: root.join("meta"),
             scratch: root.join("scratch"),
-            changed: root.join("changed"),
         };
         for tree in [&spool.upper, &spool.gone, &spool.meta] {
             fs::create_dir_all(tree)?;
@@ -104,26 +100,6 @@ impl Spool {
         relocate(&self.meta, from, to)?;
         prune(&self.meta, from);
         Ok(())
-    }
-
-    /// The paths flushed since the last finish. A list that cannot be read is
-    /// an empty one: it only feeds a description.
-    pub(crate) fn load_changed(&self) -> BTreeSet<RepoPath> {
-        let bytes = fs::read(&self.changed).unwrap_or_default();
-        bytes
-            .split(|b| *b == 0)
-            .filter_map(|raw| RepoPath::parse(std::str::from_utf8(raw).ok()?).ok())
-            .filter(|path| !path.is_root())
-            .collect()
-    }
-
-    /// Paths are separated by NUL, the one byte a path cannot hold.
-    pub(crate) fn save_changed(&self, paths: &BTreeSet<RepoPath>) -> Result<(), Error> {
-        if paths.is_empty() {
-            return absent_is_fine(fs::remove_file(&self.changed));
-        }
-        let names: Vec<&str> = paths.iter().map(RepoPath::as_str).collect();
-        Ok(fs::write(&self.changed, names.join("\0"))?)
     }
 }
 

@@ -21,8 +21,8 @@ mod state;
 mod tree;
 
 use nessie_repo::{
-    CommitId, CommitInfo, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Repo, RepoError,
-    RepoPath, Side, Verdict, Workspace, WorkspaceId,
+    CommitId, CommitInfo, Delta, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Repo,
+    RepoError, RepoPath, Side, Verdict, Workspace, WorkspaceId,
 };
 use state::State;
 use std::collections::BTreeMap;
@@ -171,14 +171,8 @@ impl Repo for MemRepo {
         path: &RepoPath,
     ) -> Result<Box<dyn Read + Send>, RepoError> {
         let state = self.lock();
-        let tree = state.working_tree(workspace)?;
-        match tree.get(path) {
-            Some(Node::File { data, .. }) => Ok(Box::new(Cursor::new(Arc::clone(data)))),
-            Some(Node::Conflict(_)) => Err(RepoError::Conflicted(path.clone())),
-            Some(Node::Symlink(_)) => Err(RepoError::NotAFile(path.clone())),
-            None if tree::is_dir(tree, path) => Err(RepoError::NotAFile(path.clone())),
-            None => Err(RepoError::NotFound(path.clone())),
-        }
+        let data = tree::file(state.working_tree(workspace)?, path)?;
+        Ok(Box::new(Cursor::new(data)))
     }
 
     fn read_side(
@@ -201,6 +195,24 @@ impl Repo for MemRepo {
             Held::Nothing => Err(RepoError::NotFound(path.clone())),
             Held::Dir(_) | Held::Leaf(_) => Err(RepoError::NotAFile(path.clone())),
         }
+    }
+
+    fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError> {
+        let state = self.lock();
+        let to = &state.commit(to)?.tree;
+        Ok(match from {
+            Some(from) => tree::diff(&state.commit(from)?.tree, to),
+            None => tree::diff(&tree::Tree::new(), to),
+        })
+    }
+
+    fn read_at(
+        &self,
+        commit: &CommitId,
+        path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        let data = tree::file(&self.lock().commit(commit)?.tree, path)?;
+        Ok(Box::new(Cursor::new(data)))
     }
 
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {

@@ -80,6 +80,8 @@ fn removes_and_renames_are_described_too() {
         .tick(t0 + secs(120))
         .expect("tick")
         .expect("finished");
+    let trunk = f.repo.trunk().expect("trunk");
+    f.repo.land(&f.id, &trunk).expect("land");
 
     f.mount.remove(&path("a.txt")).expect("remove");
     f.mount
@@ -94,6 +96,42 @@ fn removes_and_renames_are_described_too() {
         last_description(&f),
         "3 file(s) changed\n\na.txt\nb.txt\nc.txt"
     );
+}
+
+/// Finder saves through a temporary file beside the real one. When a flush
+/// falls between the two, the commit message of 0.5.0 counted both.
+#[test]
+fn a_file_that_came_and_went_is_not_described() {
+    let f = fixture();
+    let t0 = Instant::now();
+    put(&f.mount, "hello.md.sb-1", b"text");
+    f.mount.flush().expect("flush");
+    f.mount
+        .rename(&path("hello.md.sb-1"), &path("hello.md"))
+        .expect("rename");
+    f.mount.tick(t0).expect("tick");
+    f.mount
+        .tick(t0 + secs(120))
+        .expect("tick")
+        .expect("finished");
+    assert_eq!(last_description(&f), "1 file(s) changed\n\nhello.md");
+}
+
+/// The second finish folds into the first change and replaces its message, so
+/// the message has to cover both.
+#[test]
+fn a_description_covers_the_change_it_is_folded_into() {
+    let f = fixture();
+    let t0 = Instant::now();
+    for (name, at) in [("a.txt", 0), ("b.txt", 200)] {
+        put(&f.mount, name, b"x");
+        f.mount.tick(t0 + secs(at)).expect("tick");
+        f.mount
+            .tick(t0 + secs(at + 120))
+            .expect("tick")
+            .expect("finished");
+    }
+    assert_eq!(last_description(&f), "2 file(s) changed\n\na.txt\nb.txt");
 }
 
 #[test]
@@ -139,7 +177,11 @@ fn a_tick_does_not_flush_a_file_that_is_open_for_writing() {
         .tick(t0 + secs(250))
         .expect("tick")
         .expect("finished");
-    assert_eq!(last_description(&f), "1 file(s) changed\n\nbusy.txt");
+    // The first change has not landed, so the second is folded into it.
+    assert_eq!(
+        last_description(&f),
+        "2 file(s) changed\n\nbusy.txt\ndone.txt"
+    );
     assert_eq!(f.in_repo("busy.txt").as_deref(), Some(&b"half"[..]));
 }
 
