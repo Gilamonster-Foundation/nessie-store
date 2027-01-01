@@ -4,6 +4,7 @@ use crate::files::Files;
 use crate::scan::scan;
 use crate::state::{self, LOCAL, Made, State};
 use crate::{Error, Remote};
+use content_addressable::ContentId;
 use content_addressable::store::NodeStoreExt as _;
 use content_addressable::structures::dir_tree::Link;
 use nessie_backend_core::{BackendError, CasBackend as _};
@@ -14,6 +15,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A folder that holds a volume. Only one may be open at a time for each.
@@ -21,6 +23,8 @@ pub struct Copy {
     pub(crate) state: State,
     pub(crate) files: Files,
     pub(crate) store: DiskCas,
+    /// The files of the tree last listed, because most passes find it the same.
+    known: Option<(ContentId, Arc<BTreeMap<String, Link>>)>,
     /// Held as long as this exists.
     _lock: File,
 }
@@ -117,6 +121,7 @@ impl Copy {
             state: state::load(&top.join(LOCAL).join("state.json"))?,
             files: Files::open(&top),
             store: DiskCas::open(top.join(LOCAL).join("store"))?,
+            known: None,
             _lock: lock,
         })
     }
@@ -183,9 +188,9 @@ impl Copy {
             }
             changes.push((path, link));
         }
-        let mut tracked: BTreeSet<&str> = known.keys().map(String::as_str).collect();
-        tracked.extend(changes.iter().map(|(path, _)| path.as_str()));
-        self.files.save(&tracked)?;
+        let new: BTreeSet<&str> = changes.iter().map(|(path, _)| path.as_str()).collect();
+        self.files
+            .save(|path| known.contains_key(path) || new.contains(path))?;
         if changes.is_empty() {
             return Ok(0);
         }
@@ -217,8 +222,15 @@ impl Copy {
     }
 
     /// Every file the folder held when it was last looked at.
-    pub(crate) fn known(&self) -> Result<BTreeMap<String, Link>, Error> {
-        known(&self.store, &self.state)
+    pub(crate) fn known(&mut self) -> Result<Arc<BTreeMap<String, Link>>, Error> {
+        match &self.known {
+            Some((tree, files)) if *tree == self.state.disk => Ok(files.clone()),
+            _ => {
+                let files = Arc::new(known(&self.store, &self.state)?);
+                self.known = Some((self.state.disk, files.clone()));
+                Ok(files)
+            }
+        }
     }
 
     pub(crate) fn local(&self, name: &str) -> PathBuf {

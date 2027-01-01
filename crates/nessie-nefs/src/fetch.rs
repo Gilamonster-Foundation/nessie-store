@@ -50,6 +50,7 @@ impl Copy {
                 *uses.entry((*id).into()).or_default() += 1;
             }
         }
+        self.multiply(&uses)?;
         // First what goes: a file may come where a directory was.
         changes.sort_by_key(|(_, link)| link.is_some());
         self.files.forget_names();
@@ -58,17 +59,15 @@ impl Copy {
         let mut newer = false;
         for (path, link) in changes {
             let known = known.get(path.as_str());
-            let last = match &link {
-                Some(Link::File { id, .. }) => {
-                    let left = uses.get_mut(&Id::from(*id)).expect("counted above");
-                    *left -= 1;
-                    *left == 0
-                }
-                _ => true,
-            };
+            let mut left = 0;
+            if let Some(Link::File { id, .. }) = &link {
+                let uses = uses.get_mut(&Id::from(*id)).expect("counted above");
+                *uses -= 1;
+                left = *uses;
+            }
             // What is done stays done after an error. The next pass finds it so.
             let placed = self
-                .put_in_place(&path, known, link.as_ref(), last)
+                .put_in_place(&path, known, link.as_ref(), left)
                 .map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))?;
             if placed {
                 done.push((path, link));
@@ -150,9 +149,10 @@ impl Copy {
         })
     }
 
-    fn incoming(&self, id: &Id) -> PathBuf {
+    /// Where a fetched content waits, or the `nth` copy of it.
+    fn incoming(&self, id: &Id, nth: usize) -> PathBuf {
         let name = digest(hash(id).expect("the id of a content")).to_string();
-        let name = name.replace(':', "-");
+        let name = format!("{}-{nth}", name.replace(':', "-"));
         self.local("incoming").join(name)
     }
 
@@ -171,37 +171,21 @@ impl Copy {
             };
             if here.as_ref() == known.get(path.as_str())
                 && !self.store.has(&digest(id.digest_bytes()))?
-                && !self.incoming(&(*id).into()).exists()
+                && !self.incoming(&(*id).into(), 0).exists()
             {
                 wanted.insert(id.to_bytes(), Id::from(*id));
             }
         }
         let wanted: Vec<Id> = wanted.into_values().collect();
-        let (written, to_sync) = mpsc::sync_channel::<(File, PathBuf, PathBuf)>(4 * SYNCERS);
-        let to_sync = Mutex::new(to_sync);
-        std::thread::scope(|scope| {
-            // A file is called complete only once the disk has all of it. After
-            // a power cut a short one would look like a change of the user's.
-            let syncers: Vec<_> = (0..SYNCERS)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut done: io::Result<()> = Ok(());
-                        loop {
-                            let next = to_sync.lock().expect("no syncer panics").recv();
-                            let Ok((file, part, whole)) = next else {
-                                return done;
-                            };
-                            // After an error the rest is only taken out of the
-                            // way, or the thread that fetches would wait forever.
-                            if done.is_ok() {
-                                done = file.sync_all().and_then(|()| fs::rename(part, whole));
-                            }
-                        }
-                    })
-                })
-                .collect();
-            let fetched = self.state.remote.get(&wanted, |id, _, bytes| {
-                let whole = self.incoming(id);
+        // A file is called complete only once the disk has all of it. After a
+        // power cut a short one would look like a change of the user's.
+        let finish = |(file, part, whole): (File, PathBuf, PathBuf)| {
+            file.sync_all()?;
+            fs::rename(part, whole)
+        };
+        in_parallel(finish, |written| {
+            self.state.remote.get(&wanted, |id, _, bytes| {
+                let whole = self.incoming(id, 0);
                 let part = whole.with_extension("part");
                 let mut to = Hashed {
                     to: BufWriter::new(File::create(&part)?),
@@ -213,22 +197,36 @@ impl Copy {
                     return Err(Error::Answer(format!("something else was sent as {id}")));
                 }
                 let file = to.to.into_inner().map_err(|e| e.into_error())?;
-                // Fails only when a syncer has, which is reported below.
-                let _ = written.send((file, part, whole));
+                written((file, part, whole));
                 Ok(())
-            });
-            drop(written);
-            let synced = syncers
-                .into_iter()
-                .try_for_each(|syncer| syncer.join().expect("no syncer panics"));
-            synced?;
-            fetched
+            })
+        })
+    }
+
+    /// Make the copies of contents that go to more than one path.
+    fn multiply(&self, uses: &HashMap<Id, usize>) -> Result<(), Error> {
+        let copy = |(from, to): (PathBuf, PathBuf)| {
+            let part = to.with_extension("part");
+            fs::copy(from, &part)?;
+            File::open(&part)?.sync_all()?;
+            fs::rename(part, to)
+        };
+        in_parallel(copy, |add| {
+            for (id, uses) in uses {
+                let from = self.incoming(id, 0);
+                if *uses > 1 && from.exists() {
+                    for nth in 1..*uses {
+                        add((from.clone(), self.incoming(id, nth)));
+                    }
+                }
+            }
+            Ok(())
         })
     }
 
     /// Make `path` what the trunk has there. If something is there that the last
-    /// pass did not leave, nothing is done and this returns `false`. `last` says
-    /// that no other path still needs the same content.
+    /// pass did not leave, nothing is done and this returns `false`. `left` is how
+    /// many paths still come that need the same content.
     // ponytail: a save in the instant between the look and the rename is lost.
     // `renameat2` with an exchange would close that, on Linux only.
     fn put_in_place(
@@ -236,7 +234,7 @@ impl Copy {
         path: &RepoPath,
         known: Option<&Link>,
         wanted: Option<&Link>,
-        last: bool,
+        left: usize,
     ) -> io::Result<bool> {
         if is_local(path.as_str()) {
             return Ok(false);
@@ -289,11 +287,14 @@ impl Copy {
                 std::os::unix::fs::symlink(target, &scratch)?;
             }
             Link::File { id, exec, .. } => {
-                let incoming = self.incoming(&(*id).into());
-                if last && incoming.exists() {
-                    fs::rename(&incoming, &scratch)?;
+                let one = self.incoming(&(*id).into(), left);
+                if one.exists() {
+                    fs::rename(one, &scratch)?;
                 } else {
-                    let mut from: Box<dyn Read> = match File::open(&incoming) {
+                    // A pass that stopped half way used it up, or the content is
+                    // one that was made here.
+                    let first = self.incoming(&(*id).into(), 0);
+                    let mut from: Box<dyn Read> = match File::open(first) {
                         Ok(file) => Box::new(file),
                         Err(e) if e.kind() == ErrorKind::NotFound => self
                             .store
@@ -369,6 +370,43 @@ impl Copy {
         }
         Ok(())
     }
+}
+
+/// Run `work` in several threads on whatever `feed` hands to the function it is
+/// given.
+fn in_parallel<T: Send>(
+    work: impl Fn(T) -> io::Result<()> + Sync,
+    feed: impl FnOnce(&dyn Fn(T)) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let (add, rest) = mpsc::sync_channel::<T>(4 * SYNCERS);
+    let rest = Mutex::new(rest);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..SYNCERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Ok(());
+                    loop {
+                        let next = rest.lock().expect("no worker panics").recv();
+                        let Ok(next) = next else {
+                            return done;
+                        };
+                        // After an error the rest is only taken out of the way,
+                        // or `feed` would wait forever.
+                        if done.is_ok() {
+                            done = work(next);
+                        }
+                    }
+                })
+            })
+            .collect();
+        let fed = feed(&|item| add.send(item).expect("the workers wait for more"));
+        drop(add);
+        // A full disk is a better reason than what came of it.
+        workers
+            .into_iter()
+            .try_for_each(|worker| worker.join().expect("no worker panics"))?;
+        fed
+    })
 }
 
 /// Empty a directory of plain files.

@@ -82,11 +82,10 @@ impl Files {
         }
     }
 
-    /// Keep what was learned, about the files in `tracked`.
-    pub(crate) fn save(&mut self, tracked: &BTreeSet<&str>) -> Result<(), Error> {
-        let before = self.known.len();
-        self.known.retain(|path, _| tracked.contains(path.as_str()));
-        if self.changed || self.known.len() != before {
+    /// Write down what was learned, about the files that `tracked` names.
+    pub(crate) fn save(&mut self, tracked: impl Fn(&str) -> bool) -> Result<(), Error> {
+        if self.changed {
+            self.known.retain(|path, _| tracked(path));
             state::save(&self.top.join(LOCAL).join("index.json"), &self.known)?;
             self.changed = false;
         }
