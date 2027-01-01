@@ -29,7 +29,7 @@ connect() {
         -o IdentitiesOnly=yes -o IdentityAgent=none "$@"
 }
 case "$*" in
-    *"nefs/0 put "*)
+    *"nefs/1 put "*)
         echo put >> log
         if [ -e cut ]; then head -c 1500000 | connect "$@"; exit 255; fi
         tee last-put | connect "$@" ;;

@@ -98,7 +98,7 @@ async fn fetch(fx: &Fixture, login: &str, ids: &[ClassifiedCid]) -> Vec<Option<V
         fx.server.addr,
         login,
         &fx.keys[login],
-        "nefs/0 get vol",
+        "nefs/1 get vol",
         list.into_bytes(),
     )
     .await;
@@ -156,7 +156,7 @@ async fn a_client_fetches_the_whole_trunk_and_checks_every_part() {
         fx.server.addr,
         "alice",
         &fx.keys["alice"],
-        "nefs/0 root vol trunk",
+        "nefs/1 root vol trunk",
         Vec::new(),
     )
     .await;
@@ -223,7 +223,7 @@ async fn a_list_of_any_allowed_length_is_answered_in_full() {
         fx.server.addr,
         "alice",
         alice,
-        "nefs/0 root vol trunk",
+        "nefs/1 root vol trunk",
         Vec::new(),
     )
     .await;
@@ -240,7 +240,7 @@ async fn a_list_of_any_allowed_length_is_answered_in_full() {
     assert_eq!(got[3], None);
 
     let long = format!("{id}\n").repeat(18_000).into_bytes();
-    let (out, status) = ssh(fx.server.addr, "alice", alice, "nefs/0 get vol", long).await;
+    let (out, status) = ssh(fx.server.addr, "alice", alice, "nefs/1 get vol", long).await;
     assert_eq!((refusal(&out), status), (Code::Request, 1));
     fx.server.stop().await;
 }
@@ -261,29 +261,30 @@ async fn a_request_is_refused_with_a_reason_and_hides_other_volumes() {
         ssh(server.addr, login, &keys[login], command, input.to_vec()).await
     };
 
-    let (out, status) = ask("alice", "nefs/0 root vol trunk", b"").await;
+    let (out, status) = ask("alice", "nefs/1 root vol trunk", b"").await;
     assert_eq!(status, 0, "a reader may read");
     let reply: Reply<Root> = line(&mut &out[..]);
     assert!(reply.ok.is_some());
 
-    let hidden = ask("bob", "nefs/0 root vol trunk", b"").await;
-    assert_eq!(hidden, ask("bob", "nefs/0 root nowhere trunk", b"").await);
+    let hidden = ask("bob", "nefs/1 root vol trunk", b"").await;
+    assert_eq!(hidden, ask("bob", "nefs/1 root nowhere trunk", b"").await);
     assert_eq!((refusal(&hidden.0), hidden.1), (Code::Volume, 1));
-    let (out, _) = ask("bob", "nefs/0 get vol", b"").await;
+    let (out, _) = ask("bob", "nefs/1 get vol", b"").await;
     assert_eq!(refusal(&out), Code::Volume);
 
     for (command, input, code) in [
-        ("nefs/1 root vol trunk", &b""[..], Code::Version),
+        ("nefs/2 root vol trunk", &b""[..], Code::Version),
+        ("nefs/0 root vol trunk", b"", Code::Version),
         ("nefs/ root vol trunk", b"", Code::Version),
-        ("nefs/0", b"", Code::Request),
-        ("nefs/0 root vol", b"", Code::Request),
-        ("nefs/0 root vol main", b"", Code::Request),
-        ("nefs/0 drop vol", b"", Code::Request),
-        ("nefs/0 get vol", b"../../etc/passwd\n", Code::Request),
-        ("nefs/0 get vol", b"\xff\xfe\n", Code::Request),
+        ("nefs/1", b"", Code::Request),
+        ("nefs/1 root vol", b"", Code::Request),
+        ("nefs/1 root vol main", b"", Code::Request),
+        ("nefs/1 drop vol", b"", Code::Request),
+        ("nefs/1 get vol", b"../../etc/passwd\n", Code::Request),
+        ("nefs/1 get vol", b"\xff\xfe\n", Code::Request),
         // A git commit named as IPLD does: an id, but not one of a tree.
         (
-            "nefs/0 get vol",
+            "nefs/1 get vol",
             b"baf4bcfg3mbz3yj3njqyr3ifdaqyfv3prei6h6bq\n",
             Code::Request,
         ),
@@ -330,7 +331,7 @@ impl<'a> Copy<'a> {
         let mut nodes = MemoryStore::new();
         let top = snapshot(&mut nodes, dir.path()).expect("snapshot");
         let tree = nodes.put_node(&top).expect("put");
-        let root: Root = ok(run(fx, login, "nefs/0 root vol trunk", Vec::new()).await);
+        let root: Root = ok(run(fx, login, "nefs/1 root vol trunk", Vec::new()).await);
         assert_eq!(root.root, tree, "the server holds the same files");
         Self {
             fx,
@@ -360,7 +361,7 @@ impl<'a> Copy<'a> {
         }
         self.tree = apply(&mut self.nodes, Some(&self.tree), &links).expect("apply");
         let change = Change {
-            nefs: 0,
+            nefs: 1,
             base: self.base.clone(),
             previous: self.previous,
             tree: self.tree,
@@ -403,7 +404,7 @@ impl<'a> Copy<'a> {
 
     async fn missing(&self) -> Vec<ClassifiedCid> {
         let list: String = self.ids().iter().map(|id| format!("{id}\n")).collect();
-        let answer = run(self.fx, self.login, "nefs/0 have vol", list.into_bytes()).await;
+        let answer = run(self.fx, self.login, "nefs/1 have vol", list.into_bytes()).await;
         ok::<Missing>(answer).missing
     }
 
@@ -426,19 +427,19 @@ impl<'a> Copy<'a> {
     async fn send(&self) {
         let missing = self.missing().await;
         let parts = self.parts(&missing);
-        let stored: Stored = ok(run(self.fx, self.login, "nefs/0 put vol", parts).await);
+        let stored: Stored = ok(run(self.fx, self.login, "nefs/1 put vol", parts).await);
         assert_eq!(stored.stored, missing.len());
         assert_eq!(self.missing().await, []);
     }
 
     async fn submit(&self, id: &ContentId) -> (Vec<u8>, i32) {
-        let command = format!("nefs/0 submit vol laptop {id}");
+        let command = format!("nefs/1 submit vol laptop {id}");
         run(self.fx, self.login, &command, Vec::new()).await
     }
 
     async fn status(&self, id: &ContentId) -> Status {
         let list = format!("{id}\n").into_bytes();
-        ok(run(self.fx, self.login, "nefs/0 status vol laptop", list).await)
+        ok(run(self.fx, self.login, "nefs/1 status vol laptop", list).await)
     }
 
     /// What the merge loop does for the copy's workspace.
@@ -459,7 +460,7 @@ async fn run(fx: &Fixture, login: &str, command: &str, input: Vec<u8>) -> (Vec<u
 
 fn ok<T: DeserializeOwned>((out, status): (Vec<u8>, i32)) -> T {
     let reply: Reply<T> = line(&mut &out[..]);
-    assert_eq!((reply.nefs, status), (0, 0), "{:?}", reply.error);
+    assert_eq!((reply.nefs, status), (1, 0), "{:?}", reply.error);
     reply.ok.expect("an answer")
 }
 
@@ -531,7 +532,7 @@ async fn a_change_made_on_a_copy_lands_once_and_shows_in_a_mount() {
     assert!(bob.read("/vol/old.txt").await.is_err());
 
     // The tree the client made is the tree the server publishes.
-    let root: Root = ok(run(&fx, "alice", "nefs/0 root vol trunk", Vec::new()).await);
+    let root: Root = ok(run(&fx, "alice", "nefs/1 root vol trunk", Vec::new()).await);
     assert_eq!(root.root, copy.tree);
     fx.server.stop().await;
 }
@@ -584,7 +585,7 @@ async fn an_interrupted_upload_carries_on_where_it_stopped() {
     let mut cut = part(&id(&small), &small);
     cut.extend(part(&id(&big), &big));
     cut.truncate(1_500_000);
-    let (_, status) = run(&fx, "alice", "nefs/0 put vol", cut).await;
+    let (_, status) = run(&fx, "alice", "nefs/1 put vol", cut).await;
     assert_eq!(status, 1);
     let missing = copy.missing().await;
     assert!(missing.contains(&id(&big)) && !missing.contains(&id(&small)));
@@ -596,7 +597,7 @@ async fn an_interrupted_upload_carries_on_where_it_stopped() {
         .filter(|m| **m != id(&big))
         .copied()
         .collect();
-    let _: Stored = ok(run(&fx, "alice", "nefs/0 put vol", copy.parts(&nodes)).await);
+    let _: Stored = ok(run(&fx, "alice", "nefs/1 put vol", copy.parts(&nodes)).await);
     let (out, _) = copy.submit(&change).await;
     assert_eq!(refusal(&out), Code::Missing);
     assert!(String::from_utf8_lossy(&out).contains(&id(&big).to_string()));
@@ -629,22 +630,22 @@ async fn a_change_that_may_not_be_made_is_refused() {
     };
     let id = ContentId::from_canonical_bytes(b"\xa0");
     for command in ["have vol", "put vol", &format!("submit vol laptop {id}")] {
-        let code = ask("bob", &format!("nefs/0 {command}"), b"").await;
+        let code = ask("bob", &format!("nefs/1 {command}"), b"").await;
         assert_eq!(code, Code::Role, "{command}");
     }
     // Bytes that are not what they are called, a line that is no part, and an
     // endless one.
     let raw = RawContentId::from_content(b"right").into();
     assert_eq!(
-        ask("alice", "nefs/0 put vol", &part(&raw, b"wrong")).await,
+        ask("alice", "nefs/1 put vol", &part(&raw, b"wrong")).await,
         Code::Request
     );
     assert_eq!(
-        ask("alice", "nefs/0 put vol", b"hello\n").await,
+        ask("alice", "nefs/1 put vol", b"hello\n").await,
         Code::Request
     );
     assert_eq!(
-        ask("alice", "nefs/0 put vol", &[b'x'; 9000]).await,
+        ask("alice", "nefs/1 put vol", &[b'x'; 9000]).await,
         Code::Request
     );
     for (command, code) in [
@@ -655,7 +656,7 @@ async fn a_change_that_may_not_be_made_is_refused() {
         ("status vol default".to_owned(), Code::Request),
     ] {
         assert_eq!(
-            ask("alice", &format!("nefs/0 {command}"), b"").await,
+            ask("alice", &format!("nefs/1 {command}"), b"").await,
             code,
             "{command}"
         );
@@ -664,7 +665,7 @@ async fn a_change_that_may_not_be_made_is_refused() {
     // A change of another version, from a commit that is none, and a node
     // that is no change.
     let good = Change {
-        nefs: 0,
+        nefs: 1,
         base: repo.trunk().expect("trunk").to_string(),
         previous: None,
         tree: id,
@@ -673,7 +674,7 @@ async fn a_change_that_may_not_be_made_is_refused() {
     for (change, code) in [
         (
             Change {
-                nefs: 1,
+                nefs: 2,
                 ..good.clone()
             },
             Code::Request,
@@ -697,10 +698,10 @@ async fn a_change_that_may_not_be_made_is_refused() {
         let bytes = bytes.expect("bytes");
         let id = ContentId::from_canonical_bytes(&bytes);
         let sent = part(&id.into(), &bytes);
-        let (out, _) = ssh(server.addr, "alice", &keys["alice"], "nefs/0 put vol", sent).await;
+        let (out, _) = ssh(server.addr, "alice", &keys["alice"], "nefs/1 put vol", sent).await;
         let reply: Reply<Stored> = line(&mut &out[..]);
         assert!(reply.ok.is_some());
-        let command = format!("nefs/0 submit vol laptop {id}");
+        let command = format!("nefs/1 submit vol laptop {id}");
         assert_eq!(ask("alice", &command, b"").await, code, "{change:?}");
     }
     assert!(repo.workspaces().expect("workspaces").is_empty());

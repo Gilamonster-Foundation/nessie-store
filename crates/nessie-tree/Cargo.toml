@@ -19,5 +19,6 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
 tempfile = "3"
