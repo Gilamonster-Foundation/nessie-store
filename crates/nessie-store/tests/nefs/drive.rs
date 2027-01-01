@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MB: usize = 1_000_000;
@@ -417,6 +418,51 @@ fn many_files_can_be_written_in_one_go() {
     let (_bob, b) = net.clone("bob", "laptop");
     let got = Vec::from_iter(files(&b).into_values().map(|(_, text)| text));
     assert!(got.len() == 400 && (0..400).all(|n| got.contains(&text(n))));
+}
+
+/// As the program runs it: passes on a thread of their own, next to a user who
+/// goes on writing and somebody else who works on the same volume.
+#[test]
+fn work_goes_on_while_a_pass_runs() {
+    let net = Net::new();
+    let (mut bob, b) = net.clone("bob", "laptop");
+    let mut drive = Mounted::new(&net, "alice", MB / 100);
+    let done = AtomicBool::new(false);
+    let last = |n: usize| format!("{n} ").repeat(n + 1);
+    std::thread::scope(|threads| {
+        let syncing = drive.drive.clone();
+        threads.spawn(|| {
+            let drive = syncing;
+            while !done.load(Ordering::Relaxed) {
+                drive.sync().expect("sync");
+            }
+        });
+        threads.spawn(|| {
+            for n in 0..12 {
+                write(&b, &format!("bob{}", n % 5), last(n));
+                bob.sync(NOW).expect("sync");
+            }
+        });
+        for n in 0..150 {
+            drive.write(&format!("f{}", n % 7), last(n).as_bytes());
+            drive.write("gone", b"soon");
+            drive.remove("gone").expect("remove");
+            if n % 3 == 0 {
+                drive.saved();
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+    });
+    for _ in 0..2 {
+        drive.sync();
+        bob.sync(NOW).expect("sync");
+    }
+    let all = drive.files();
+    assert!(all.keys().eq(files(&b).keys()) && all == files(&b));
+    assert_eq!(all.len(), 12, "{:?}", all.keys());
+    for n in 143..150 {
+        assert_eq!(all[&format!("f{}", n % 7)].1, last(n).as_bytes());
+    }
 }
 
 /// A drive and a folder at work at random on the same few files, with outages
