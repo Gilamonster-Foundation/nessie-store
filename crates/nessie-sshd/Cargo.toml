@@ -10,8 +10,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-nessie-repo = { path = "../nessie-repo", version = "0.5.0" }
-nessie-workspace = { path = "../nessie-workspace", version = "0.5.0" }
+nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
+nessie-workspace = { path = "../nessie-workspace", version = "0.5.1" }
 russh = { workspace = true }
 russh-sftp = { workspace = true }
 tokio = { workspace = true }
@@ -23,6 +23,6 @@ tracing = { workspace = true }
 rand = "0.10"
 
 [dev-dependencies]
-nessie-merge = { path = "../nessie-merge", version = "0.5.0" }
-nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.0" }
+nessie-merge = { path = "../nessie-merge", version = "0.5.1" }
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
 tempfile = "3"
