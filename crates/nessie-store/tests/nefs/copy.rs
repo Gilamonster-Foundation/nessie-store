@@ -538,3 +538,27 @@ fn a_status_leaves_a_running_pass_alone() {
     Status::of(&a).expect("a status");
     assert!(unfinished.exists());
 }
+
+/// Regression: a child process has every lock of its parent until it runs its
+/// own program, so a copy that was just closed could seem to be in use.
+#[test]
+fn a_copy_opens_again_while_other_programs_start() {
+    let net = Net::new();
+    let (copy, a) = net.clone("alice", "laptop");
+    drop(copy);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        for _ in 0..8 {
+            threads.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let ran = std::process::Command::new("true").status();
+                    assert!(ran.expect("a program").success());
+                }
+            });
+        }
+        let opened = (0..300).map(|_| Copy::open(&a).map(drop));
+        let failed: Vec<_> = opened.filter_map(Result::err).collect();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(failed.is_empty(), "{} times: {:?}", failed.len(), failed[0]);
+    });
+}
