@@ -4,6 +4,8 @@
 
 use clap::{Parser, Subcommand};
 use nessie_nefs::{Copy, Drive, Error, Remote, Report, Status};
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::{Arc, mpsc};
@@ -189,6 +191,16 @@ fn mount(folder: &Path, every: Duration) -> Result<(), Error> {
     // One that a crash left behind answers nothing, and would be in the way.
     unmount(&folder);
     std::fs::create_dir_all(&folder)?;
+    // While nothing is mounted it is a plain directory, and what somebody saved
+    // there would be hidden by the next mount.
+    if std::fs::read_dir(&folder)?.next().is_some() {
+        let why = format!(
+            "{} is not empty. Move what is in it first",
+            folder.display()
+        );
+        return Err(Error::Invalid(why));
+    }
+    std::fs::set_permissions(&folder, Permissions::from_mode(0o500))?;
     let runtime = tokio::runtime::Runtime::new()?;
     let served = runtime.block_on(nessie_nefs::serve(drive.clone()))?;
     let options = format!(
