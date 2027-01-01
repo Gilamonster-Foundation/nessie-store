@@ -34,6 +34,8 @@ All notable changes to nessie-store are documented here. The format follows
 - **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
 ### Fixed
+- **`nessie-repo-jj`: a volume imported from a repository with submodules can be read.** One submodule made every listing
+  of its directory fail. The volume has nothing of a submodule, so its path is now empty.
 - **`nessie-nfsserve`: the cost of an NFS request no longer grows with the requests of the last minute.** Each one
   looked at all of them, so a directory of 62,000 files listed with their details took three minutes of CPU.
 
