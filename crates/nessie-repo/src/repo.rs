@@ -3,7 +3,7 @@
 use crate::error::RepoError;
 use crate::ids::CommitId;
 use crate::path::{RepoPath, WorkspaceId};
-use crate::types::{CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Workspace};
+use crate::types::{CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Side, Workspace};
 use std::io::Read;
 
 /// One volume: its trunk, its workspaces and its operation log.
@@ -94,6 +94,24 @@ pub trait Repo: Send + Sync {
         &self,
         workspace: &WorkspaceId,
         path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>, RepoError>;
+
+    /// Open one side of the conflict at `path` in the workspace's working copy
+    /// for reading. See [`Sides`](crate::Sides) for what each side is.
+    ///
+    /// The reader is a snapshot, as [`read`](Self::read)'s is.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError::UnknownWorkspace`]. [`RepoError::NotFound`] if `path` holds
+    /// no conflict, the conflict's sides are not known, or that side has
+    /// nothing there. [`RepoError::NotAFile`] if that side holds a directory
+    /// or a link.
+    fn read_side(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
     ) -> Result<Box<dyn Read + Send>, RepoError>;
 
     /// Apply `edits`, in order, to the workspace's working copy, as one

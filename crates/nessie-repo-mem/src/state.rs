@@ -4,7 +4,7 @@
 use crate::tree::{self, Tree};
 use nessie_repo::{
     ChangeId, CommitId, CommitRef, Conflict, LandOutcome, Operation, OperationId, Pruned,
-    RepoError, Workspace, WorkspaceId,
+    RepoError, Sides, Workspace, WorkspaceId,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -116,7 +116,14 @@ impl State {
             pending: slot.pending.as_ref().map(commit_ref).transpose()?,
             working_copy: commit_ref(&slot.working_copy)?,
             conflicts: tree::conflicts(self.working_tree(id)?)
-                .map(|path| Conflict { path: path.clone() })
+                .map(|(path, sides)| Conflict {
+                    path: path.clone(),
+                    sides: Some(Sides {
+                        base: sides.base.kind(),
+                        trunk: sides.trunk.kind(),
+                        incoming: sides.incoming.kind(),
+                    }),
+                })
                 .collect(),
         })
     }

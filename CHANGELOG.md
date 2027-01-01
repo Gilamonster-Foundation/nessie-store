@@ -6,6 +6,14 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **`nessie-repo`: a conflict carries what each side held.** `Conflict` gains `sides`: what the base, the trunk and
+  the incoming change hold at the conflicted path, each a file, a link, a directory or nothing. The new
+  `Repo::read_side` reads one side's bytes. `nessie-repo-mem` and `nessie-repo-jj` both report them, and the
+  conformance suite checks them. A conflict that does not come down to those three sides reports none. This
+  breaks implementors of `Repo`, which gain one method. Nothing reads the sides yet, so a conflicted path looks
+  the same through a mount as it did in 0.5.0.
+
 ## [0.5.0] — 2026-12-31
 
 Versioned volumes over SSH: a `[[volume]]` with an `[sshd]` table is a folder that stock `sshfs` mounts, where

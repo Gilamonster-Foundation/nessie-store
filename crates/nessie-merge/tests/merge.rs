@@ -3,7 +3,7 @@
 use nessie_merge::{KEEP_OPERATIONS, Report, Wake, pass, run};
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Workspace, WorkspaceId,
+    Side, Workspace, WorkspaceId,
 };
 use nessie_repo_mem::MemRepo;
 use std::io::{Cursor, Read};
@@ -201,6 +201,14 @@ impl Repo for Flaky {
         path: &RepoPath,
     ) -> Result<Box<dyn Read + Send>, RepoError> {
         self.inner.read(workspace, path)
+    }
+    fn read_side(
+        &self,
+        workspace: &WorkspaceId,
+        path: &RepoPath,
+        side: Side,
+    ) -> Result<Box<dyn Read + Send>, RepoError> {
+        self.inner.read_side(workspace, path, side)
     }
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
         self.inner.apply(workspace, edits)

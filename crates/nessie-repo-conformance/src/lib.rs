@@ -2,7 +2,7 @@
 //!
 //! Every implementation of a volume's history must behave the same at the
 //! contract level: workspaces are isolated, the trunk is linear, a conflict is
-//! recorded and blocks nobody, and the operation log grows only when something
+//! recorded with its sides and blocks nobody, and the operation log grows only when something
 //! changed. This harness asserts that, so each implementation is checked
 //! against one shared definition, as `nessie-backend-conformance` does for the
 //! volume trait stack.
@@ -59,6 +59,8 @@ pub fn run_all(volumes: &dyn Volumes) {
     history::rebased_workspaces_land_in_a_line(volumes);
     history::finishing_twice_before_landing_folds(volumes);
     conflicts::a_conflict_is_recorded_and_blocks_nobody(volumes);
+    conflicts::a_conflict_keeps_what_each_side_held(volumes);
+    conflicts::a_side_can_hold_nothing_or_a_link(volumes);
     conflicts::saving_a_clean_file_resolves_and_lands(volumes);
     history::state_survives_a_reopen(volumes);
     history::only_changes_are_logged(volumes);

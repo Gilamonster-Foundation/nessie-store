@@ -4,7 +4,9 @@
 mod common;
 
 use common::TempDir;
-use nessie_repo::{Conflict, Edit, EntryKind, LandOutcome, Repo, RepoError, RepoPath, WorkspaceId};
+use nessie_repo::{
+    Conflict, Edit, EntryKind, LandOutcome, Repo, RepoError, RepoPath, Side, Sides, WorkspaceId,
+};
 use nessie_repo_jj::{JjConfig, JjRepo};
 use std::io::Cursor;
 
@@ -39,8 +41,10 @@ fn collide(repo: &JjRepo, winner: &WorkspaceId, loser: &WorkspaceId, files: &[&s
     repo.rebase(loser).expect("rebase");
 }
 
-fn conflicts(repo: &JjRepo, id: &WorkspaceId) -> Vec<Conflict> {
-    repo.open_workspace(id).expect("state").conflicts
+/// The paths the workspace holds a conflict at.
+fn conflicts(repo: &JjRepo, id: &WorkspaceId) -> Vec<RepoPath> {
+    let state = repo.open_workspace(id).expect("state");
+    state.conflicts.into_iter().map(|c| c.path).collect()
 }
 
 #[test]
@@ -80,8 +84,8 @@ fn a_volume_is_created_once_and_opened_only_if_it_exists() {
     );
 }
 
-/// The in-memory reference keeps no sides, so the suite cannot ask what
-/// happens to a conflict that is moved. Here it moves with its sides.
+/// The shared suite does not ask what happens to a conflict that is moved.
+/// Here it moves with its sides.
 #[test]
 fn a_conflict_moves_with_a_rename() {
     let dir = TempDir::new("move");
@@ -91,9 +95,7 @@ fn a_conflict_moves_with_a_rename() {
     repo.open_workspace(&bob).expect("open");
     write(&repo, &bob, "docs/clean.txt", b"untouched by alice");
     collide(&repo, &alice, &bob, &["top.txt", "docs/inner.txt"]);
-    let at = |paths: &[&str]| -> Vec<Conflict> {
-        paths.iter().map(|p| Conflict { path: path(p) }).collect()
-    };
+    let at = |paths: &[&str]| -> Vec<RepoPath> { paths.iter().map(|p| path(p)).collect() };
     assert_eq!(conflicts(&repo, &bob), at(&["docs/inner.txt", "top.txt"]));
     assert_eq!(
         repo.entry(&bob, &path("docs")).expect("entry").kind,
@@ -149,7 +151,29 @@ fn a_file_against_a_directory_is_one_conflict_in_a_well_formed_tree() {
     repo.land(&alice, &trunk).expect("land");
 
     let rebased = repo.rebase(&bob).expect("rebase");
-    assert_eq!(rebased.conflicts, [Conflict { path: path("a") }]);
+    assert_eq!(
+        rebased.conflicts,
+        [Conflict {
+            path: path("a"),
+            sides: Some(Sides {
+                base: None,
+                trunk: Some(EntryKind::File {
+                    size: 11,
+                    executable: false
+                }),
+                incoming: Some(EntryKind::Dir),
+            }),
+        }],
+        "the directory is a side of the conflict"
+    );
+    assert!(matches!(
+        repo.read_side(&bob, &path("a"), Side::Incoming),
+        Err(RepoError::NotAFile(_))
+    ));
+    assert!(matches!(
+        repo.read_side(&bob, &path("a"), Side::Base),
+        Err(RepoError::NotFound(_))
+    ));
     let root = repo.list(&bob, &RepoPath::root()).expect("list");
     assert_eq!(
         root.len(),

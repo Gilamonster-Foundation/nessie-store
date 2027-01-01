@@ -17,9 +17,35 @@ pub(crate) enum Node {
         executable: bool,
     },
     Symlink(String),
-    /// A recorded conflict. This implementation keeps no sides: the contract
-    /// only asks that the path reads as conflicted until it is overwritten.
-    Conflict,
+    /// A recorded conflict, with what each side held.
+    Conflict(Arc<Sides>),
+}
+
+/// What one side of a conflict held at the path.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Held {
+    Nothing,
+    Dir,
+    /// A file or a link, never a conflict.
+    Leaf(Node),
+}
+
+impl Held {
+    pub(crate) fn kind(&self) -> Option<EntryKind> {
+        match self {
+            Self::Nothing => None,
+            Self::Dir => Some(EntryKind::Dir),
+            Self::Leaf(node) => Some(node.kind()),
+        }
+    }
+}
+
+/// The three sides of a recorded conflict.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Sides {
+    pub(crate) base: Held,
+    pub(crate) trunk: Held,
+    pub(crate) incoming: Held,
 }
 
 impl Node {
@@ -32,7 +58,7 @@ impl Node {
             Self::Symlink(target) => EntryKind::Symlink {
                 target: target.clone(),
             },
-            Self::Conflict => EntryKind::Conflict,
+            Self::Conflict(_) => EntryKind::Conflict,
         }
     }
 }
@@ -69,11 +95,12 @@ pub(crate) fn kind_at(tree: &Tree, path: &RepoPath) -> Option<EntryKind> {
     }
 }
 
-/// The paths that hold a conflict, in path order.
-pub(crate) fn conflicts(tree: &Tree) -> impl Iterator<Item = &RepoPath> {
-    tree.iter()
-        .filter(|(_, node)| **node == Node::Conflict)
-        .map(|(path, _)| path)
+/// The conflicts in the tree, in path order.
+pub(crate) fn conflicts(tree: &Tree) -> impl Iterator<Item = (&RepoPath, &Sides)> {
+    tree.iter().filter_map(|(path, node)| match node {
+        Node::Conflict(sides) => Some((path, sides.as_ref())),
+        _ => None,
+    })
 }
 
 /// Refuse `path` if one of its parent directories is a stored entry.
@@ -155,6 +182,61 @@ pub(crate) fn rename(tree: &mut Tree, from: &RepoPath, to: &RepoPath) -> Result<
     Ok(())
 }
 
+/// A node as the sides it adds and the sides it takes away. A file or a link
+/// adds itself. A conflict adds its trunk and incoming sides and takes away
+/// its base.
+fn terms(node: Option<&Node>) -> (Vec<Held>, Vec<Held>) {
+    match node {
+        Some(Node::Conflict(sides)) => (
+            vec![sides.trunk.clone(), sides.incoming.clone()],
+            vec![sides.base.clone()],
+        ),
+        Some(leaf) => (vec![Held::Leaf(leaf.clone())], Vec::new()),
+        None => (vec![Held::Nothing], Vec::new()),
+    }
+}
+
+/// What `onto + change - base` comes to at one path: `None` for nothing, a
+/// file or a link where the sides cancel down to one, a conflict otherwise.
+///
+/// A side that is added and taken away cancels, so a conflict that is carried
+/// onto a newer trunk keeps its base and its incoming side and takes the new
+/// trunk's.
+fn combine(was: Option<&Node>, theirs: Option<&Node>, ours: Option<&Node>) -> Option<Node> {
+    let (mut adds, mut removes) = terms(theirs);
+    let (ours_adds, ours_removes) = terms(ours);
+    let (was_adds, was_removes) = terms(was);
+    adds.extend(ours_adds);
+    adds.extend(was_removes);
+    removes.extend(ours_removes);
+    removes.extend(was_adds);
+    removes.retain(|gone| match adds.iter().rposition(|add| add == gone) {
+        Some(found) => {
+            adds.remove(found);
+            false
+        }
+        None => true,
+    });
+    // Both sides making the same change is that change, not a conflict.
+    if adds.iter().all(|add| *add == adds[0]) {
+        adds.truncate(1);
+        removes.clear();
+    }
+    match (adds.as_slice(), removes.first()) {
+        ([Held::Leaf(node)], None) => Some(node.clone()),
+        ([Held::Nothing | Held::Dir], None) => None,
+        // ponytail: more than three sides are recorded as the first and the
+        // last added and the first taken away. No sequence of trait calls
+        // makes one today. Keep every side when one does.
+        ([trunk, .., incoming], Some(base)) => Some(Node::Conflict(Arc::new(Sides {
+            base: base.clone(),
+            trunk: trunk.clone(),
+            incoming: incoming.clone(),
+        }))),
+        _ => None,
+    }
+}
+
 /// Carry `change` from `base` onto `onto`: a three-way merge, one whole path at
 /// a time. A path both sides changed differently becomes a conflict.
 pub(crate) fn merge(base: &Tree, onto: &Tree, change: &Tree) -> Tree {
@@ -168,23 +250,36 @@ pub(crate) fn merge(base: &Tree, onto: &Tree, change: &Tree) -> Tree {
         let merged = if theirs == was || theirs == ours {
             ours.cloned()
         } else {
-            Some(Node::Conflict)
+            combine(was, theirs, ours)
         };
         match merged {
             Some(node) => out.insert(path.clone(), node),
             None => out.remove(path),
         };
     }
-    settle_clashes(&mut out);
+    settle_clashes(&mut out, [base, onto, change]);
     out
 }
 
+/// What `tree` holds at `path`, as one side of a conflict there.
+fn held(tree: &Tree, path: &RepoPath) -> Held {
+    match tree.get(path) {
+        // The tree is the change being carried, so its own side is the one
+        // that still stands.
+        Some(Node::Conflict(sides)) => sides.incoming.clone(),
+        Some(leaf) => Held::Leaf(leaf.clone()),
+        None if is_dir(tree, path) => Held::Dir,
+        None => Held::Nothing,
+    }
+}
+
 /// One side made `a` a file and the other put files under `a/`: keep the tree
-/// well formed by recording a conflict at `a`.
+/// well formed by recording a conflict at `a`, with the directory as a side.
 ///
-/// ponytail: the files under `a/` are dropped from the merged view. A backend
-/// that stores conflict sides keeps them inside the conflict instead.
-fn settle_clashes(tree: &mut Tree) {
+/// ponytail: the files under `a/` are dropped from the merged view, so the
+/// directory side says only that a directory was there. Keep its files inside
+/// the conflict when something has to put that side back.
+fn settle_clashes(tree: &mut Tree, [base, onto, change]: [&Tree; 3]) {
     let clashing: Vec<RepoPath> = tree
         .keys()
         .filter(|path| is_dir(tree, path))
@@ -198,6 +293,11 @@ fn settle_clashes(tree: &mut Tree) {
         {
             tree.remove(&inside);
         }
-        tree.insert(path, Node::Conflict);
+        let sides = Sides {
+            base: held(base, &path),
+            trunk: held(onto, &path),
+            incoming: held(change, &path),
+        };
+        tree.insert(path, Node::Conflict(Arc::new(sides)));
     }
 }

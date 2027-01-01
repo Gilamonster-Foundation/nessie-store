@@ -3,12 +3,12 @@
 //! a transaction.
 
 use crate::edit::{self, Staged};
-use crate::tree;
 use crate::volume::{
     Result, Volume, backend, bookmark, commit_id, commit_ref, first_parent, workspace_name,
 };
 use jj_lib::backend::CommitId;
 use jj_lib::commit::Commit;
+use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::RefName;
@@ -73,6 +73,18 @@ impl Volume {
         })
     }
 
+    /// The workspace's working-copy tree, and the tree of the trunk commit
+    /// the workspace sits on.
+    pub(crate) async fn trees(&self, id: &WorkspaceId) -> Result<(MergedTree, MergedTree)> {
+        let stack = self.stack(id).await?;
+        let store = self.repo.store();
+        let base = store
+            .get_commit_async(stack.base()?)
+            .await
+            .map_err(backend)?;
+        Ok((stack.working_copy.tree(), base.tree()))
+    }
+
     async fn describe(&self, id: &WorkspaceId) -> Result<Workspace> {
         let stack = self.stack(id).await?;
         Ok(Workspace {
@@ -80,7 +92,9 @@ impl Volume {
             base: commit_id(stack.base()?),
             pending: stack.pending().map(commit_ref),
             working_copy: commit_ref(&stack.working_copy),
-            conflicts: tree::conflicts(&stack.working_copy.tree()).await?,
+            conflicts: self
+                .conflicts(&stack.working_copy.tree(), stack.base()?)
+                .await?,
         })
     }
 

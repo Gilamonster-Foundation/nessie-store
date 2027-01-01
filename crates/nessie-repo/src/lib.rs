@@ -19,6 +19,8 @@
 //! - [`Repo::rebase`] moves a workspace onto the current trunk. It always
 //!   succeeds. Where both sides changed a path in ways that do not combine, the
 //!   rebased commit **records a conflict** at that path and is still a commit.
+//!   The conflict keeps what each of its [`Sides`] held, and
+//!   [`Repo::read_side`] reads one of them.
 //! - [`Repo::land`] moves the trunk forward to a workspace's pending change, by
 //!   compare-and-swap and only as a fast-forward. A conflicted change is refused,
 //!   which blocks nobody else. Saving a clean file over a conflicted path and
@@ -56,6 +58,6 @@ pub use ids::{ChangeId, CommitId, OperationId};
 pub use path::{RepoPath, WorkspaceId};
 pub use repo::Repo;
 pub use types::{
-    CommitInfo, CommitRef, Conflict, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned,
-    Workspace,
+    CommitInfo, CommitRef, Conflict, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Side,
+    Sides, Workspace,
 };
