@@ -18,12 +18,12 @@ async-trait = { workspace = true }
 clap = { workspace = true }
 content-addressable = { workspace = true }
 ignore = { workspace = true }
-nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
-nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.1" }
-nessie-nfsserve = { path = "../nessie-nfsserve", version = "0.5.1" }
-nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
-nessie-tree = { path = "../nessie-tree", version = "0.5.1" }
-nessie-workspace = { path = "../nessie-workspace", version = "0.5.1" }
+nessie-backend-core = { path = "../nessie-backend-core", version = "0.6.0" }
+nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.6.0" }
+nessie-nfsserve = { path = "../nessie-nfsserve", version = "0.6.0" }
+nessie-repo = { path = "../nessie-repo", version = "0.6.0" }
+nessie-tree = { path = "../nessie-tree", version = "0.6.0" }
+nessie-workspace = { path = "../nessie-workspace", version = "0.6.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
