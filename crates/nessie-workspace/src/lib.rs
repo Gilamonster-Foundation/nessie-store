@@ -66,6 +66,7 @@ mod view;
 
 pub use error::Error;
 pub use ignored::NEVER_COMMITTED;
+pub use spool::unflushed;
 pub use types::{Attrs, DirEntry, Handle, Kind, OpenFlags, Options, SetAttrs};
 
 use handles::Open;

@@ -46,7 +46,7 @@ fn io_err(what: &str, e: std::io::Error) -> BackendError {
 impl DiskCas {
     /// Open (creating if needed) a store at `root`, discarding any uncommitted
     /// `tmp/` writes left by a previous run and settling any `<hex>.reclaimN`
-    /// sibling an earlier release left behind (see [`settle_legacy_siblings`](Self::settle_legacy_siblings)).
+    /// sibling an earlier release left behind (see `settle_legacy_siblings`).
     ///
     /// # Errors
     ///
@@ -149,6 +149,7 @@ impl DiskCas {
         &self,
         src: &mut dyn Read,
         mut hasher: DigestHasher,
+        sync: bool,
     ) -> Result<(PathBuf, Digest), BackendError> {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = self
@@ -167,7 +168,10 @@ impl DiskCas {
                 file.write_all(&buf[..read])
                     .map_err(|e| io_err("write tmp file", e))?;
             }
-            file.sync_all().map_err(|e| io_err("sync tmp file", e))
+            if sync {
+                file.sync_all().map_err(|e| io_err("sync tmp file", e))?;
+            }
+            Ok(())
         })();
         match result {
             Ok(()) => Ok((tmp, hasher.finalize())),
@@ -176,6 +180,37 @@ impl DiskCas {
                 Err(e)
             }
         }
+    }
+
+    fn put_checked(
+        &self,
+        expected: &Digest,
+        source: &mut dyn Read,
+        sync: bool,
+    ) -> Result<(), BackendError> {
+        let (tmp, actual) = self.write_tmp(source, DigestHasher::new(expected.algo()), sync)?;
+        if actual != *expected {
+            let _ = fs::remove_file(&tmp);
+            return Err(BackendError::InvalidArgument(format!(
+                "put_keyed: bytes do not hash to {expected}"
+            )));
+        }
+        self.commit(&tmp, expected)
+    }
+
+    /// As [`put_keyed`](CasBackend::put_keyed), without waiting until the disk has
+    /// it. This is for a copy of something that can be fetched again: a power cut
+    /// can damage it, and then [`verify`](ReclaimableCas::verify) says so.
+    ///
+    /// # Errors
+    ///
+    /// As [`put_keyed`](CasBackend::put_keyed).
+    pub fn put_replaceable(
+        &self,
+        expected: &Digest,
+        source: &mut dyn Read,
+    ) -> Result<(), BackendError> {
+        self.put_checked(expected, source, false)
     }
 
     /// The atomic metadata commit: rename the finished tmp file into place.
@@ -220,20 +255,13 @@ impl CasBackend for DiskCas {
     }
 
     fn put(&self, source: &mut dyn Read) -> Result<Digest, BackendError> {
-        let (tmp, digest) = self.write_tmp(source, DigestHasher::new(DigestAlgo::DEFAULT))?;
+        let (tmp, digest) = self.write_tmp(source, DigestHasher::new(DigestAlgo::DEFAULT), true)?;
         self.commit(&tmp, &digest)?;
         Ok(digest)
     }
 
     fn put_keyed(&self, expected: &Digest, source: &mut dyn Read) -> Result<(), BackendError> {
-        let (tmp, actual) = self.write_tmp(source, DigestHasher::new(expected.algo()))?;
-        if actual != *expected {
-            let _ = fs::remove_file(&tmp);
-            return Err(BackendError::InvalidArgument(format!(
-                "put_keyed: bytes do not hash to {expected}"
-            )));
-        }
-        self.commit(&tmp, expected)
+        self.put_checked(expected, source, true)
     }
 
     fn size(&self, digest: &Digest) -> Result<Option<u64>, BackendError> {

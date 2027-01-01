@@ -24,6 +24,12 @@ All notable changes to nessie-store are documented here. The format follows
   ordinary files, so work goes on without a network. What changed is sent over the system's `ssh` when there is one,
   and the folder is then brought up to the trunk. Nothing that waits to be sent is ever removed, and no file is
   replaced that changed since the last pass. Linux and macOS. See [docs/nefs-client.md](docs/nefs-client.md).
+- **`nessie-nefs`: a volume as a mounted drive on macOS.** `nefs clone --cache GB` fetches only the names, and `nefs mount`
+  shows the volume. A file is fetched when it is first read, and files that were not used for long are removed when the
+  drive takes more room than it may. `nefs pin` keeps a directory here. Work goes on without a network. Nothing has to
+  be installed: the drive is an NFS server on the loopback address, for one mount only.
+- **`nessie-workspace`: `Mount::while_still` and `unflushed`.** For a repository that moves its own working copies.
+- **`nessie-cas-disk`: `put_replaceable`** stores a blob without waiting for the disk, for what can be fetched again.
 - **`nessie-tree`: `diff` compares two trees, and `Trees::submit` takes a change made to one.**
 - **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
@@ -32,6 +38,8 @@ All notable changes to nessie-store are documented here. The format follows
   looked at all of them, so a directory of 62,000 files listed with their details took three minutes of CPU.
 
 ### Changed
+- **`nessie-workspace`: emptying a file no longer reads it first, and `fsync` no longer holds up other calls.** On macOS
+  it now promises what `fsync` does on a local disk there.
 - **`nessie-workspace`: a file that somebody else's change rewrote gets a new modified time.** It used to keep the time
   the mount was opened, so an editor could not tell that its buffer was out of date.
 - **`nessie-repo`: `Repo::submit` takes a change made away from the volume.** It is given the trunk commit the author

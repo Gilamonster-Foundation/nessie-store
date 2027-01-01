@@ -34,9 +34,17 @@ impl State {
 
     /// Whether a handle that can write is open on `path`.
     pub(crate) fn is_open_for_write(&self, path: &RepoPath) -> bool {
-        self.handles
-            .values()
-            .any(|open| matches!(open, Open::Spool { path: p, write: true, .. } if p == path))
+        self.open_for_write().any(|open| open == path)
+    }
+
+    /// The path of every handle that can write.
+    pub(crate) fn open_for_write(&self) -> impl Iterator<Item = &RepoPath> {
+        self.handles.values().filter_map(|open| match open {
+            Open::Spool {
+                path, write: true, ..
+            } => Some(path),
+            _ => None,
+        })
     }
 }
 
@@ -226,13 +234,19 @@ impl Mount {
     ///
     /// [`Error::Invalid`] for a handle that is not open.
     pub fn fsync(&self, handle: Handle) -> Result<(), Error> {
-        let mut st = self.lock();
-        if let Open::Spool {
-            file, write: true, ..
-        } = st.handle(handle)?
-        {
-            file.sync_all()?;
-        }
+        let file = match self.lock().handle(handle)? {
+            Open::Spool {
+                file, write: true, ..
+            } => file.try_clone()?,
+            _ => return Ok(()),
+        };
+        // Without the lock: nobody else has to wait for the disk.
+        #[cfg(target_os = "macos")]
+        // What a program gets from `fsync` on a local disk there. `sync_all` also
+        // has the drive write out all it holds, which takes ten times as long.
+        rustix::fs::fsync(&file).map_err(io::Error::from)?;
+        #[cfg(not(target_os = "macos"))]
+        file.sync_all()?;
         Ok(())
     }
 

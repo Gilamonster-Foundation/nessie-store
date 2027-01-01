@@ -1,4 +1,9 @@
-//! A volume as a plain local folder, for work that must not depend on a network.
+//! A volume on the user's own machine, for work that must not depend on a
+//! network: as a plain folder ([`Copy`](struct@Copy)) or as a mounted drive ([`Drive`]).
+//!
+//! Both keep a journal of the trees, the contents and the changes that
+//! wait, and send and fetch the same way. A drive fetches a content when it is
+//! first read, and [`serve`] shows it to the system over NFS.
 //!
 //! [`Copy::create`] fetches a volume into an empty folder. From then on the
 //! files are ordinary files: reading, listing and saving never touch the
@@ -34,14 +39,19 @@
 #![deny(missing_docs)]
 
 mod copy;
+mod drive;
 mod fetch;
 mod files;
+mod journal;
+mod nfs;
 mod remote;
 mod scan;
-mod send;
 mod state;
+mod view;
 
-pub use copy::{Copy, Report, Status};
+pub use copy::{Copy, Kept, Report, Status};
+pub use drive::{Drive, pin};
+pub use nfs::{Served, serve};
 pub use remote::Remote;
 
 use nessie_backend_core::BackendError;
@@ -75,6 +85,9 @@ pub enum Error {
     /// A tree could not be read or made.
     #[error(transparent)]
     Tree(#[from] nessie_tree::Error),
+    /// The mounted view failed.
+    #[error(transparent)]
+    Mount(#[from] nessie_workspace::Error),
     /// A file of the copy could not be read or written.
     #[error("{0}")]
     Io(#[from] std::io::Error),

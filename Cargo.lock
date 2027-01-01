@@ -3901,11 +3901,13 @@ dependencies = [
 name = "nessie-nefs"
 version = "0.5.1"
 dependencies = [
+ "async-trait",
  "clap",
  "content-addressable",
  "ignore",
  "nessie-backend-core",
  "nessie-cas-disk",
+ "nessie-nfsserve",
  "nessie-repo",
  "nessie-tree",
  "nessie-workspace",
@@ -3913,6 +3915,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]
@@ -4068,6 +4071,7 @@ dependencies = [
  "nessie-mtls",
  "nessie-nefs",
  "nessie-nfs",
+ "nessie-nfsserve",
  "nessie-ontap-protocol",
  "nessie-reapi",
  "nessie-repo",
@@ -4124,6 +4128,7 @@ dependencies = [
  "ignore",
  "nessie-repo",
  "nessie-repo-mem",
+ "rustix",
  "tempfile",
  "thiserror 1.0.69",
 ]

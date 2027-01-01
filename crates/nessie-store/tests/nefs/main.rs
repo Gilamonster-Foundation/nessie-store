@@ -2,6 +2,7 @@
 //! git-backed volume, a merge loop, and a real SSH client.
 
 mod copy;
+mod drive;
 
 use nessie_store::config::Config;
 use nessie_store::nefs::{self, Started};

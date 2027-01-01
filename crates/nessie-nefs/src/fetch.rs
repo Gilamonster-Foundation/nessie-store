@@ -3,14 +3,13 @@
 use crate::files::Found;
 use crate::state::is_local;
 use crate::{Copy, Error};
-use content_addressable::ContentId;
 use content_addressable::store::NodeStoreExt as _;
 use content_addressable::structures::dir_tree::{DirNode, Link};
 use nessie_backend_core::{CasBackend as _, DigestAlgo, DigestHasher, ReclaimableCas as _};
 use nessie_repo::RepoPath;
 use nessie_tree::wire::{Id, Root, hash};
 use nessie_tree::{Nodes, apply, diff, digest};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, ErrorKind, Read, Write};
@@ -33,15 +32,18 @@ impl Copy {
         // A fetch that was begun is always ended, even if it changes nothing. One
         // that still looks open would later be taken up again, over whatever the
         // user has saved since.
-        let state = &self.state;
-        if state.fetching.is_none() && target == state.base && state.disk == target.root {
-            return Ok(0);
-        }
-        self.fetch_nodes(&target.root)?;
-        let mut changes = diff(&Nodes(&self.store), &self.state.disk, &target.root)?;
+        let disk = {
+            let state = self.journal.state();
+            if state.fetching.is_none() && target == state.base && state.disk == target.root {
+                return Ok(0);
+            }
+            state.disk
+        };
+        self.journal.fetch_nodes(&target.root)?;
+        let mut changes = diff(&Nodes(&self.journal.store), &disk, &target.root)?;
         self.fetch_contents(&changes)?;
-        self.state.fetching = Some(target.clone());
-        self.save()?;
+        self.journal
+            .edit(|state| state.fetching = Some(target.clone()))?;
 
         let known = self.known()?;
         let mut uses: HashMap<Id, usize> = HashMap::new();
@@ -54,7 +56,7 @@ impl Copy {
         // First what goes: a file may come where a directory was.
         changes.sort_by_key(|(_, link)| link.is_some());
         self.files.forget_names();
-        self.state.in_the_way.clear();
+        let mut in_the_way = BTreeSet::new();
         let mut done = Vec::with_capacity(changes.len());
         let mut newer = false;
         for (path, link) in changes {
@@ -74,86 +76,32 @@ impl Copy {
             } else {
                 newer |=
                     !is_local(path.as_str()) && (known.is_some() || self.files.has_file(&path));
-                self.state.in_the_way.insert(path.as_str().to_owned());
+                in_the_way.insert(path.as_str().to_owned());
             }
         }
-        let state = &mut self.state;
-        state.disk = apply(&mut Nodes(&self.store), Some(&state.disk), &done)?;
-        state.fetching = None;
+        let disk = apply(&mut Nodes(&self.journal.store), Some(&disk), &done)?;
         // With something newer of the user's in the way, the base stays. It is
         // then sent as a change made from there, and does not replace what its
         // author never saw. What is in the way for good, such as a name that
         // the disk cannot tell from another, is only reported.
-        if !newer {
-            state.base = target;
-            state.changes.clear();
-        }
-        self.save()?;
+        self.journal.edit(|state| {
+            state.disk = disk;
+            state.fetching = None;
+            state.in_the_way = in_the_way;
+            if !newer {
+                state.base = target;
+                state.changes.clear();
+            }
+        })?;
         self.tidy()?;
         Ok(done.len())
-    }
-
-    /// Fetch the directories of the tree `root` that the folder does not have.
-    pub(crate) fn fetch_nodes(&self, root: &ContentId) -> Result<(), Error> {
-        self.fetch_missing(&[*root])?;
-        let top = |copy: &Self, root| -> Result<ContentId, Error> {
-            match Nodes(&copy.store).get_node(root)? {
-                Link::Dir { id } => Ok(id),
-                _ => Err(Error::Answer(format!("{root} is not a directory"))),
-            }
-        };
-        // One round for each level. Each pair is a directory the folder has,
-        // all of which is here, and the one to take its place.
-        let mut level = vec![(Some(top(self, &self.state.disk)?), top(self, root)?)];
-        while !level.is_empty() {
-            level.retain(|(old, new)| old.as_ref() != Some(new));
-            let ids: Vec<ContentId> = level.iter().map(|(_, new)| *new).collect();
-            self.fetch_missing(&ids)?;
-            let nodes = Nodes(&self.store);
-            let mut next = Vec::new();
-            for (old, new) in level {
-                let old = match old {
-                    Some(id) => nodes.get_node::<DirNode>(&id)?.entries().clone(),
-                    None => BTreeMap::new(),
-                };
-                for (name, link) in nodes.get_node::<DirNode>(&new)?.entries() {
-                    let inside = |link: &Link| match link {
-                        Link::Dir { id } => Some(*id),
-                        _ => None,
-                    };
-                    if let Some(id) = inside(link) {
-                        next.push((old.get(name).and_then(inside), id));
-                    }
-                }
-            }
-            level = next;
-        }
-        Ok(())
-    }
-
-    fn fetch_missing(&self, ids: &[ContentId]) -> Result<(), Error> {
-        let mut missing: Vec<Id> = Vec::new();
-        for id in ids.iter().collect::<HashSet<_>>() {
-            if !self.store.has(&digest(id.digest_bytes()))? {
-                missing.push((*id).into());
-            }
-        }
-        self.state.remote.get(&missing, |id, _, bytes| {
-            let digest = digest(hash(id).expect("the id of a node"));
-            self.store.put_keyed(&digest, bytes).map_err(|e| match e {
-                nessie_backend_core::BackendError::InvalidArgument(_) => {
-                    Error::Answer(format!("something else was sent as {id}"))
-                }
-                e => e.into(),
-            })
-        })
     }
 
     /// Where a fetched content waits, or the `nth` copy of it.
     fn incoming(&self, id: &Id, nth: usize) -> PathBuf {
         let name = digest(hash(id).expect("the id of a content")).to_string();
         let name = format!("{}-{nth}", name.replace(':', "-"));
-        self.local("incoming").join(name)
+        self.journal.local("incoming").join(name)
     }
 
     /// Fetch the contents that `changes` need and that are not here.
@@ -170,7 +118,7 @@ impl Copy {
                 _ => None,
             };
             if here.as_ref() == known.get(path.as_str())
-                && !self.store.has(&digest(id.digest_bytes()))?
+                && !self.journal.store.has(&digest(id.digest_bytes()))?
                 && !self.incoming(&(*id).into(), 0).exists()
             {
                 wanted.insert(id.to_bytes(), Id::from(*id));
@@ -184,7 +132,7 @@ impl Copy {
             fs::rename(part, whole)
         };
         in_parallel(finish, |written| {
-            self.state.remote.get(&wanted, |id, _, bytes| {
+            self.journal.remote.get(&wanted, |id, _, bytes| {
                 let whole = self.incoming(id, 0);
                 let part = whole.with_extension("part");
                 let mut to = Hashed {
@@ -276,7 +224,7 @@ impl Copy {
             }
             return Ok(true);
         };
-        let scratch = self.local("scratch");
+        let scratch = self.journal.local("scratch");
         match fs::remove_file(&scratch) {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -297,6 +245,7 @@ impl Copy {
                     let mut from: Box<dyn Read> = match File::open(first) {
                         Ok(file) => Box::new(file),
                         Err(e) if e.kind() == ErrorKind::NotFound => self
+                            .journal
                             .store
                             .get(&digest(id.digest_bytes()))
                             .map_err(io::Error::other)?,
@@ -341,13 +290,17 @@ impl Copy {
     /// has landed, everything in the store that neither the folder nor the base
     /// is made of.
     fn tidy(&mut self) -> Result<(), Error> {
-        clear(&self.local("incoming"))?;
-        if !self.state.changes.is_empty() {
-            return Ok(());
-        }
-        let nodes = Nodes(&self.store);
+        clear(&self.journal.local("incoming"))?;
+        let roots = {
+            let state = self.journal.state();
+            if !state.changes.is_empty() {
+                return Ok(());
+            }
+            [state.disk, state.base.root]
+        };
+        let nodes = Nodes(&self.journal.store);
         let mut keep = HashSet::new();
-        for root in [self.state.disk, self.state.base.root] {
+        for root in roots {
             keep.insert(digest(root.digest_bytes()));
             let mut todo = vec![nodes.get_node::<Link>(&root)?];
             while let Some(link) = todo.pop() {
@@ -363,9 +316,9 @@ impl Copy {
                 }
             }
         }
-        for blob in self.store.iter_local()? {
+        for blob in self.journal.store.iter_local()? {
             if !keep.contains(&blob.digest) {
-                self.store.reclaim(&blob.digest)?;
+                self.journal.store.reclaim(&blob.digest)?;
             }
         }
         Ok(())

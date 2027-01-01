@@ -121,6 +121,7 @@ anyhow = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+nessie-nfsserve = { path = "../nessie-nfsserve" }
 # A real SSH client, for the end-to-end test of the SSH face.
 russh = { workspace = true }
 russh-sftp = { workspace = true }

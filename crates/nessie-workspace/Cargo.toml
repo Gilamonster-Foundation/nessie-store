@@ -14,6 +14,9 @@ nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
 ignore = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
 tempfile = "3"

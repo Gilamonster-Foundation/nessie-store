@@ -1,32 +1,29 @@
 //! A copy of a volume in a folder, and one pass over it.
 
+use crate::drive::{beside, pins};
 use crate::files::Files;
+use crate::journal::Journal;
 use crate::scan::scan;
-use crate::state::{self, LOCAL, Made, State};
+use crate::state::{self, LOCAL, State};
 use crate::{Error, Remote};
 use content_addressable::ContentId;
-use content_addressable::store::NodeStoreExt as _;
 use content_addressable::structures::dir_tree::Link;
-use nessie_backend_core::{BackendError, CasBackend as _};
+use nessie_backend_core::{BackendError, CasBackend as _, ReclaimableCas as _};
 use nessie_cas_disk::DiskCas;
-use nessie_tree::wire::VERSION;
-use nessie_tree::{Change, Nodes, apply, diff, digest};
+use nessie_tree::{Nodes, apply, diff, digest};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// A folder that holds a volume. Only one may be open at a time for each.
 pub struct Copy {
-    pub(crate) state: State,
+    pub(crate) journal: Journal,
     pub(crate) files: Files,
-    pub(crate) store: DiskCas,
     /// The files of the tree last listed, because most passes find it the same.
     known: Option<(ContentId, Arc<BTreeMap<String, Link>>)>,
-    /// Held as long as this exists.
-    _lock: Lock,
 }
 
 /// What one pass did.
@@ -64,28 +61,20 @@ pub struct Status {
     pub in_the_way: BTreeSet<String>,
     /// What cannot be sent, and why.
     pub left_out: BTreeMap<String, String>,
+    /// For a mounted drive: what it keeps here.
+    pub kept: Option<Kept>,
 }
 
-/// The right to change a copy.
-struct Lock(File);
-
-impl Lock {
-    fn take(file: &Path, copy: &Path) -> Result<Self, Error> {
-        let lock = File::create(file)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Self(lock)),
-            Err(TryLockError::WouldBlock) => Err(Error::InUse(copy.to_owned())),
-            Err(TryLockError::Error(e)) => Err(e.into()),
-        }
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        // Closing the file is not enough: a child process has it open too, until
-        // it runs its own program.
-        let _ = self.0.unlock();
-    }
+/// What a mounted drive keeps on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    /// The bytes it takes, directories included.
+    pub bytes: u64,
+    /// The bytes it may take. What waits to be sent, and what is pinned, may go
+    /// over it.
+    pub budget: u64,
+    /// The paths that are always kept. An empty one is the whole volume.
+    pub pins: BTreeSet<String>,
 }
 
 impl Copy {
@@ -99,29 +88,12 @@ impl Copy {
     /// [`Error::Invalid`] if the folder holds something. Otherwise as `sync`.
     pub fn create(remote: Remote, folder: &Path) -> Result<Self, Error> {
         remote.check()?;
-        let target = remote.root()?;
         fs::create_dir_all(folder)?;
         if fs::read_dir(folder)?.next().is_some() {
             let why = format!("{} is not empty", folder.display());
             return Err(Error::Invalid(why));
         }
-        let local = folder.join(LOCAL);
-        fs::create_dir(&local)?;
-        fs::create_dir(local.join("incoming"))?;
-        let store = DiskCas::open(local.join("store"))?;
-        let empty = apply(&mut Nodes(&store), None, &[])?;
-        let state = State {
-            remote,
-            base: target.clone(),
-            changes: Vec::new(),
-            disk: empty,
-            fetching: Some(target),
-            in_the_way: BTreeSet::new(),
-            synced: None,
-            trouble: None,
-        };
-        // Last, so that a folder with a state is complete.
-        state::save(&local.join("state.json"), &state)?;
+        Journal::create(remote, &folder.join(LOCAL), None)?;
         Self::open(folder)
     }
 
@@ -133,13 +105,10 @@ impl Copy {
     /// has it open.
     pub fn open(folder: &Path) -> Result<Self, Error> {
         let top = find(folder)?;
-        let lock = Lock::take(&top.join(LOCAL).join("lock"), &top)?;
         Ok(Self {
-            state: state::load(&top.join(LOCAL).join("state.json"))?,
+            journal: Journal::open(&top.join(LOCAL))?,
             files: Files::open(&top),
-            store: DiskCas::open(top.join(LOCAL).join("store"))?,
             known: None,
-            _lock: lock,
         })
     }
 
@@ -154,11 +123,8 @@ impl Copy {
     /// copy such that the next pass carries on.
     pub fn sync(&mut self, quiet: Duration) -> Result<Report, Error> {
         let done = self.pass(quiet);
-        self.state.trouble = done.as_ref().err().map(ToString::to_string);
-        if done.as_ref().is_ok_and(|report| report.waiting == 0) {
-            self.state.synced = Some(now());
-        }
-        self.save()?;
+        self.journal
+            .note_end(done.as_ref().map(|report| report.waiting))?;
         done
     }
 
@@ -166,16 +132,17 @@ impl Copy {
         // First finish what was begun. Until then the folder is between two
         // trunks, and what differs is not all the user's doing.
         let mut report = Report::default();
-        if let Some(target) = self.state.fetching.clone() {
+        let fetching = self.journal.state().fetching.clone();
+        if let Some(target) = fetching {
             report.received = self.bring_up_to(target)?;
         }
         report.captured = self.capture(quiet)?;
-        let before = self.state.waiting().count();
-        let all = self.send()?;
-        report.waiting = self.state.waiting().count();
+        let before = self.journal.waiting().len();
+        let all = self.journal.send()?;
+        report.waiting = self.journal.waiting().len();
         report.landed = before - report.waiting;
         if all {
-            let target = self.state.remote.root()?;
+            let target = self.journal.remote.root()?;
             report.received += self.bring_up_to(target)?;
         }
         Ok(report)
@@ -185,7 +152,8 @@ impl Copy {
     /// needs no network.
     fn capture(&mut self, quiet: Duration) -> Result<usize, Error> {
         let known = self.known()?;
-        let found = scan(&mut self.files, &known, &self.state.in_the_way, quiet)?;
+        let in_the_way = self.journal.state().in_the_way.clone();
+        let found = scan(&mut self.files, &known, &in_the_way, quiet)?;
         let mut changes = Vec::with_capacity(found.changes.len());
         for (path, link) in found.changes {
             if let Some(Link::File { id, .. }) = &link {
@@ -196,7 +164,7 @@ impl Copy {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) => return Err(e.into()),
                 };
-                match self.store.put_keyed(&id, &mut from) {
+                match self.journal.store.put_keyed(&id, &mut from) {
                     Ok(()) => {}
                     // It changed while it was read, and will be looked at again.
                     Err(BackendError::InvalidArgument(_)) => continue,
@@ -212,50 +180,26 @@ impl Copy {
             return Ok(0);
         }
 
-        let mut nodes = Nodes(&self.store);
-        let state = &mut self.state;
-        let disk = apply(&mut nodes, Some(&state.disk), &changes)?;
-        let before = state.tree();
-        let tree = apply(&mut nodes, Some(&before), &changes)?;
-        if tree != before {
-            let at = now();
-            let change = nodes.put_node(&Change {
-                nefs: VERSION,
-                base: state.base.commit.clone(),
-                previous: state.changes.last().map(|made| made.change),
-                tree,
-                made: at,
-            })?;
-            state.changes.push(Made {
-                change,
-                tree,
-                at,
-                landed: false,
-            });
-        }
-        state.disk = disk;
-        self.save()?;
+        let mut nodes = Nodes(&self.journal.store);
+        self.journal.edit(|state| {
+            let tree = apply(&mut nodes, Some(&state.tree()), &changes)?;
+            state.disk = apply(&mut nodes, Some(&state.disk), &changes)?;
+            self.journal.record(state, tree)
+        })??;
         Ok(changes.len())
     }
 
     /// Every file the folder held when it was last looked at.
     pub(crate) fn known(&mut self) -> Result<Arc<BTreeMap<String, Link>>, Error> {
+        let tree = self.journal.state().disk;
         match &self.known {
-            Some((tree, files)) if *tree == self.state.disk => Ok(files.clone()),
+            Some((known, files)) if *known == tree => Ok(files.clone()),
             _ => {
-                let files = Arc::new(known(&self.store, &self.state)?);
-                self.known = Some((self.state.disk, files.clone()));
+                let files = Arc::new(known(&self.journal.store, &tree)?);
+                self.known = Some((tree, files.clone()));
                 Ok(files)
             }
         }
-    }
-
-    pub(crate) fn local(&self, name: &str) -> PathBuf {
-        self.files.top.join(LOCAL).join(name)
-    }
-
-    pub(crate) fn save(&self) -> Result<(), Error> {
-        state::save(&self.local("state.json"), &self.state)
     }
 }
 
@@ -268,42 +212,67 @@ impl Status {
     /// [`Error::Invalid`] if the folder is in no copy. Otherwise the folder
     /// could not be read.
     pub fn of(folder: &Path) -> Result<Self, Error> {
-        let top = find(folder)?;
+        let top = find(folder).or_else(|e| {
+            let folder = std::path::absolute(folder)?;
+            let mut dirs = folder.ancestors().filter_map(beside);
+            dirs.find(|dir| dir.join("state.json").exists()).ok_or(e)
+        })?;
         // A pass that ends meanwhile sweeps the tree that was being read.
         Self::read(&top).or_else(|_| Self::read(&top))
     }
 
     fn read(top: &Path) -> Result<Self, Error> {
-        let state: State = state::load(&top.join(LOCAL).join("state.json"))?;
-        let store = DiskCas::open_to_read(top.join(LOCAL).join("store"));
-        let mut files = Files::open(top);
+        let inside = top.join(LOCAL);
+        let drive = !inside.exists();
+        let dir = if drive { top } else { &inside };
+        let state: State = state::load(&dir.join("state.json"))?;
+        let store = DiskCas::open_to_read(dir.join("store"));
         // While the folder is between two trunks, what differs says nothing.
-        let found = if state.fetching.is_some() {
+        let found = if drive || state.fetching.is_some() {
             crate::scan::Scan::default()
         } else {
-            let known = known(&store, &state)?;
+            let known = known(&store, &state.disk)?;
+            let mut files = Files::open(top);
             scan(&mut files, &known, &state.in_the_way, Duration::ZERO)?
         };
+        let kept = match state.budget {
+            Some(budget) => Some(Kept {
+                bytes: store.iter_local()?.iter().map(|blob| blob.size_bytes).sum(),
+                budget,
+                pins: pins(&dir.join("pins.json")),
+            }),
+            None => None,
+        };
+        let mut changed: BTreeSet<_> = found.changes.into_iter().map(|(p, _)| p).collect();
+        if drive {
+            // Saved, and not in a change yet.
+            changed = nessie_workspace::unflushed(&dir.join("spool"))?;
+            changed.extend(
+                diff(&Nodes(&store), &state.tree(), &state.disk)?
+                    .into_iter()
+                    .map(|c| c.0),
+            );
+        }
         let waiting_since = state.waiting().next().map(|made| made.at);
-        let changed = found.changes.iter().map(|(path, _)| path.to_string());
         Ok(Self {
             base: state.base.commit.clone(),
             synced: state.synced,
             trouble: state.trouble.clone(),
             waiting: state.waiting().count(),
             waiting_since,
-            changed: changed.collect(),
+            changed: changed.iter().map(ToString::to_string).collect(),
             in_the_way: state.in_the_way,
             left_out: found.left_out,
             remote: state.remote,
+            kept,
         })
     }
 }
 
-fn known(store: &DiskCas, state: &State) -> Result<BTreeMap<String, Link>, Error> {
+fn known(store: &DiskCas, tree: &ContentId) -> Result<BTreeMap<String, Link>, Error> {
     let mut nodes = Nodes(store);
     let empty = apply(&mut nodes, None, &[])?;
-    let files = diff(&nodes, &empty, &state.disk)?.into_iter();
+    let files = diff(&nodes, &empty, tree)?.into_iter();
     Ok(files
         .filter_map(|(path, link)| Some((path.as_str().to_owned(), link?)))
         .collect())
@@ -317,9 +286,4 @@ fn find(folder: &Path) -> Result<PathBuf, Error> {
         .find(|dir| dir.join(LOCAL).join("state.json").exists());
     let none = || Error::Invalid(format!("{} is not in a copy of a volume", folder.display()));
     top.map(Path::to_owned).ok_or_else(none)
-}
-
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs().cast_signed())
 }

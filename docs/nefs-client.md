@@ -1,7 +1,12 @@
-# nefs: a volume as a local folder
+# nefs: a volume on your own machine
 
-`nefs` keeps a versioned volume as a plain folder on your machine. Reading, listing and saving are as fast as your
-disk and never wait for a network. What you change is sent when there is one.
+`nefs` shows a versioned volume as a folder on your machine. What you change is kept there and sent when there is a
+network. There are two ways:
+
+- **A plain folder** (Linux and macOS). Every file is on your disk. Reading, listing and saving are as fast as your
+  disk and never wait for a network.
+- **A mounted drive** (macOS). Every name is there at once, and a file is fetched when it is first read. You choose how
+  much of your disk it may use. See [A mounted drive](#a-mounted-drive).
 
 It needs Linux or macOS, the `ssh` program, and a login on the server. If `ssh HOST` needs options, put them in
 `~/.ssh/config`, or pass them with `--ssh "ssh -p 2222"`.
@@ -34,13 +39,40 @@ Everything `nefs` remembers is in `.nefs-local` at the top of the folder. Do not
 they may exist nowhere else. Two programs cannot sync one folder at the same time. Stopping `nefs` at any moment is
 safe, and the next pass carries on.
 
+## A mounted drive
+
+```
+nefs clone --cache 20 alice@host notes ~/notes    fetch the names, and keep at most 20 GB of files
+nefs mount ~/notes                                show the volume, until stopped
+nefs pin ~/notes papers/2027                      always keep this directory here
+nefs unpin ~/notes papers/2027
+nefs status ~/notes
+```
+
+Nothing else has to be installed, and no administrator password is needed: `nefs` is an NFS server for this one
+machine, and macOS mounts it.
+
+- **Offline**, everything that was read before or is pinned can be read, and everything can be listed, written, moved
+  and deleted. Reading a file that is not here is an error at once.
+- **Over its limit**, `nefs` removes the files that were not used for longest. What has not reached the server, and what
+  is pinned, always stays.
+- **What you save** is in the volume about two seconds after the last write, and on its way to the server. It survives
+  a crash of `nefs`. What a `.gitignore` names stays on your machine, and `nefs status` keeps listing it.
+- **While it is not mounted** the folder is empty, and nothing can be saved in it. What the drive remembers is beside it,
+  in `.NAME.nefs`. Do not delete that while changes wait.
+- Finder tags and other extended attributes stay on your machine. A git repository cannot be made inside the drive.
+- A file is held in memory while it is read, all of it.
+
+On an M1 Mac with a volume of 93,000 files: the first fetch of the names took 14 seconds, listing a directory of
+62,000 files 1 second, and the same with sizes and dates 23. Copying 3,000 files in took 4 seconds.
+
 ## Limits
 
-- Every file of the volume is on your disk. There is no partial copy yet.
+- In a plain folder every file of the volume is on your disk.
 - `watch` looks at every file in each pass. For a volume of 90,000 files that is about half a second of work, every ten
   seconds unless `--every` says otherwise.
-- A program that saves in the same instant in which `nefs` replaces that file can lose that save.
+- In a plain folder, a program that saves in the same instant in which `nefs` replaces that file can lose that save.
 
 The contract between `nefs` and the server is documented in `nessie_tree::wire`.
 
-Model: claude-opus-5-6 | Harness: Claude Code | Operator: Shawn Hartsock | Time: 03:41 EST | Date: 2027-01-01
+Model: claude-opus-5-6 | Harness: Claude Code | Operator: Shawn Hartsock | Time: 06:15 EST | Date: 2027-01-01

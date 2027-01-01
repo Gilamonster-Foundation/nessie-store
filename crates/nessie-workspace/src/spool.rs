@@ -12,6 +12,7 @@
 
 use crate::error::Error;
 use nessie_repo::RepoPath;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -184,6 +185,41 @@ pub(crate) fn children(tree: &Path, dir: &RepoPath) -> Result<Vec<Child>, Error>
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
+}
+
+/// The paths that a mount with its spool at `root` wrote or removed and has not
+/// flushed yet, without the names no volume takes. This only reads, so the
+/// mount may be in use by another program.
+///
+/// # Errors
+///
+/// [`Error::Io`] if the spool cannot be read.
+pub fn unflushed(root: &Path) -> Result<BTreeSet<RepoPath>, Error> {
+    let mut found = BTreeSet::new();
+    for tree in ["upper", "gone"].map(|tree| root.join(tree)) {
+        let mut todo = vec![RepoPath::root()];
+        while let Some(dir) = todo.pop() {
+            let inside = match children(&tree, &dir) {
+                // It was flushed a moment ago.
+                Err(Error::Io(e)) if e.kind() == ErrorKind::NotFound => continue,
+                inside => inside?,
+            };
+            for Child { path, md } in inside {
+                if md.is_dir() {
+                    todo.push(path);
+                } else {
+                    found.insert(path);
+                }
+            }
+        }
+    }
+    let never = crate::ignored::built_in()?;
+    let sent = |path: &RepoPath| {
+        let matched = never.matched_path_or_any_parents(path.as_str(), false);
+        !matched.is_ignore()
+    };
+    found.retain(sent);
+    Ok(found)
 }
 
 /// Put a marker file at `path`, in place of whatever the tree held there.
