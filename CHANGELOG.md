@@ -15,6 +15,8 @@ All notable changes to nessie-store are documented here. The format follows
   `plan.conflict-<login>-<UTC time>.md`. When one side removed the path, the changed file stays. Every version
   is in trunk history, and after a merge pass no workspace holds a conflict. A conflict with more than two
   sides still waits for its owner.
+- **`ls -l` over SFTP shows a symbolic link as one.** The display line began with `-`, so a directory of links
+  looked like a directory of files. The attributes were already right, so a mount was not affected.
 - **A save still in the spool no longer replaces someone else's change.** A save waits in the spool for
   `quiet_secs` before it is committed. In 0.5.0, when another login's change to the same file landed in that
   time, the save was committed afterwards on top of it and replaced it, with no conflict. Two logins editing

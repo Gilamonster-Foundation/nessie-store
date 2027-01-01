@@ -55,7 +55,7 @@ async fn openssh_sftp_puts_lists_renames_gets_and_removes() {
         &batch,
         format!(
             "put {local} /vol/a.bin\nls -l /vol\nrename /vol/a.bin /vol/b.bin\n\
-             chmod 755 /vol/b.bin\nmkdir /vol/d\nln -s b.bin /vol/link\ndf /vol\n\
+             chmod 755 /vol/b.bin\nmkdir /vol/d\nln -s b.bin /vol/link\nls -l /vol\ndf /vol\n\
              get /vol/b.bin {back}\nrm /vol/b.bin\nrm /vol/link\nrmdir /vol/d\n",
             local = text(&local),
             back = text(&back),
@@ -106,6 +106,17 @@ async fn openssh_sftp_puts_lists_renames_gets_and_removes() {
     assert!(
         out.contains("alice"),
         "the listing names the login as owner:\n{out}"
+    );
+    let shown = |name: &str| {
+        // `sftp -b` echoes its commands, so a listing line is one with an owner.
+        out.lines()
+            .rfind(|line| line.contains(" alice ") && line.ends_with(name))
+            .and_then(|line| line.chars().next())
+    };
+    assert_eq!(
+        (shown("link"), shown("b.bin"), shown("d")),
+        (Some('l'), Some('-'), Some('d')),
+        "each kind shows as itself:\n{out}"
     );
     assert_eq!(
         std::fs::read(&back).expect("the file sftp fetched"),
