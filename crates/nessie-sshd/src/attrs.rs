@@ -1,7 +1,7 @@
 //! Mount values to SFTP values: attributes one way, errors to status codes the other.
 
 use nessie_workspace::{Attrs, Error, Kind, SetAttrs};
-use russh_sftp::protocol::{FileAttributes, FileMode, Status, StatusCode};
+use russh_sftp::protocol::{File, FileAttributes, FileMode, Status, StatusCode};
 use russh_sftp::server::StatusReply;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::error;
@@ -37,6 +37,17 @@ pub(crate) fn wire(attrs: &Attrs, login: &str) -> FileAttributes {
         atime: Some(seconds),
         mtime: Some(seconds),
     }
+}
+
+/// One name in a listing. `File::new` writes the display line that `ls -l`
+/// prints, and starts it with `-` for everything that is not a directory.
+pub(crate) fn listed(name: String, attrs: FileAttributes) -> File {
+    let link = attrs.is_symlink();
+    let mut file = File::new(name, attrs);
+    if link {
+        file.longname.replace_range(..1, "l");
+    }
+    file
 }
 
 /// The attributes of a directory the server makes up: `/`, and a volume in

@@ -179,7 +179,7 @@ impl russh_sftp::server::Handler for Sftp {
                     let entries = mount.read_dir(path)?;
                     Ok(entries
                         .into_iter()
-                        .map(|entry| File::new(entry.name, attrs::wire(&entry.attrs, &login)))
+                        .map(|entry| attrs::listed(entry.name, attrs::wire(&entry.attrs, &login)))
                         .collect::<Vec<_>>())
                 })
                 .await?
