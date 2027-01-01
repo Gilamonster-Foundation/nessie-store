@@ -70,6 +70,15 @@ impl DiskCas {
         Ok(cas)
     }
 
+    /// Open a store to read from it, while another program may be writing to it.
+    /// Unlike [`open`](Self::open) this changes nothing on the disk.
+    pub fn open_to_read(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            commit_lock: std::sync::Mutex::new(()),
+        }
+    }
+
     /// One-time sweep of `<shard>/<rest>.reclaimN` files that an earlier build took
     /// aside. A healthy sibling replaces the canonical file when that is absent or
     /// fails verification; otherwise it is dropped. A corrupt sibling is deleted.
