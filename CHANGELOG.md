@@ -6,7 +6,25 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A conflict no longer strands a change or hides a file.** In 0.5.0 a change that conflicted with the trunk
+  stayed in its workspace, its file showed as zero bytes and could not be read, and saving over it discarded
+  the other version. Now the merge loop lands the change anyway. It goes onto the trunk exactly as its author
+  saved it, and the volume adds one commit of its own that settles each conflicted path. When both sides hold
+  a file, the first to land keeps the name and the other is written beside it as
+  `plan.conflict-<login>-<UTC time>.md`. When one side removed the path, the changed file stays. Every version
+  is in trunk history, and after a merge pass no workspace holds a conflict. A conflict with more than two
+  sides still waits for its owner. **Not fixed yet:** a save still in the spool when someone else's change
+  to the same file lands is committed on top of it and replaces it without a conflict, as in 0.5.0. The
+  replaced version is in history only.
+
 ### Changed
+- **`nessie-repo`: `Repo::reconcile` lands a conflicted change with a verdict per path.** The verdicts are
+  `Verdict::KeepBoth`, `TakeTrunk` and `TakeIncoming`. The landing and the verdict commit are one operation
+  and one move of the trunk, so the trunk never rests on the unsettled change. This breaks implementors of
+  `Repo`, which gain one method.
+- **`nessie-merge`: `pass` takes the time and `Report` gains `reconciled`.** The time goes into the sibling
+  file's name. `Report::conflicted` now lists only the changes the pass could not settle.
 - **`nessie-repo`: a conflict carries what each side held.** `Conflict` gains `sides`: what the base, the trunk and
   the incoming change hold at the conflicted path, each a file, a link, a directory or nothing. The new
   `Repo::read_side` reads one side's bytes. `nessie-repo-mem` and `nessie-repo-jj` both report them, and the

@@ -28,6 +28,7 @@ mod concurrency;
 mod conflicts;
 mod files;
 mod history;
+mod reconcile;
 mod support;
 
 use nessie_repo::Repo;
@@ -62,6 +63,10 @@ pub fn run_all(volumes: &dyn Volumes) {
     conflicts::a_conflict_keeps_what_each_side_held(volumes);
     conflicts::a_side_can_hold_nothing_or_a_link(volumes);
     conflicts::saving_a_clean_file_resolves_and_lands(volumes);
+    reconcile::keeping_both_lands_the_change_and_then_the_verdict(volumes);
+    reconcile::a_verdict_can_take_either_side(volumes);
+    reconcile::a_verdict_moves_what_each_side_held(volumes);
+    reconcile::a_reconcile_that_cannot_settle_changes_nothing(volumes);
     history::state_survives_a_reopen(volumes);
     history::only_changes_are_logged(volumes);
     history::pruning_keeps_everything_but_old_operations(volumes);

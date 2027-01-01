@@ -22,7 +22,7 @@ mod tree;
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, EntryKind, LandOutcome, Operation, Pruned, Repo, RepoError,
-    RepoPath, Side, Workspace, WorkspaceId,
+    RepoPath, Side, Verdict, Workspace, WorkspaceId,
 };
 use state::State;
 use std::collections::BTreeMap;
@@ -199,7 +199,7 @@ impl Repo for MemRepo {
         match held {
             Held::Leaf(Node::File { data, .. }) => Ok(Box::new(Cursor::new(Arc::clone(data)))),
             Held::Nothing => Err(RepoError::NotFound(path.clone())),
-            Held::Dir | Held::Leaf(_) => Err(RepoError::NotAFile(path.clone())),
+            Held::Dir(_) | Held::Leaf(_) => Err(RepoError::NotAFile(path.clone())),
         }
     }
 
@@ -239,6 +239,17 @@ impl Repo for MemRepo {
         expected_trunk: &CommitId,
     ) -> Result<LandOutcome, RepoError> {
         self.lock().land(workspace, expected_trunk)
+    }
+
+    fn reconcile(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
+    ) -> Result<LandOutcome, RepoError> {
+        self.lock()
+            .reconcile(workspace, expected_trunk, &verdicts, description)
     }
 
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {

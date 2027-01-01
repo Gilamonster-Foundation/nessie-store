@@ -1,6 +1,8 @@
 //! One round of the merge loop.
 
-use nessie_repo::{CommitId, LandOutcome, Repo, RepoError, WorkspaceId};
+use crate::reconcile::{self, Reconciled};
+use nessie_repo::{CommitId, LandOutcome, Repo, RepoError, Workspace, WorkspaceId};
+use std::time::SystemTime;
 
 /// One change that reached the trunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +27,11 @@ pub struct Failure {
 pub struct Report {
     /// Changes that landed, in the order they landed.
     pub landed: Vec<Landing>,
-    /// Workspaces whose pending change holds a conflict and waits for a fix.
+    /// Changes that held a conflict and landed all the same, with the verdict
+    /// each conflicted path got. Each is in `landed` too.
+    pub reconciled: Vec<Reconciled>,
+    /// Workspaces whose pending change holds a conflict the pass could not
+    /// settle. It waits where it is.
     pub conflicted: Vec<WorkspaceId>,
     /// Workspaces that failed. The pass carried on without them.
     pub failed: Vec<Failure>,
@@ -45,12 +51,15 @@ enum Step {
     Settled,
     /// It landed, so the trunk moved and the others need another round.
     Landed(CommitId),
-    /// Its pending change is conflicted.
+    /// It held a conflict, and landed with the verdicts that settled it.
+    Reconciled(CommitId, Reconciled),
+    /// Its pending change is conflicted and could not be settled.
     Conflicted,
 }
 
-/// Rebase one workspace onto the trunk and land its pending change if it is clean.
-fn step(repo: &dyn Repo, id: &WorkspaceId) -> Result<Step, RepoError> {
+/// Rebase one workspace onto the trunk and land its pending change, with a
+/// verdict for each conflict it holds.
+fn step(repo: &dyn Repo, id: &WorkspaceId, now: SystemTime) -> Result<Step, RepoError> {
     let trunk = repo.trunk()?;
     // A rebase of a workspace already on the trunk changes nothing and logs
     // nothing, so there is no need to check first.
@@ -60,7 +69,7 @@ fn step(repo: &dyn Repo, id: &WorkspaceId) -> Result<Step, RepoError> {
     }
     Ok(match repo.land(id, &trunk)? {
         LandOutcome::Landed { trunk } => Step::Landed(trunk),
-        LandOutcome::Conflicted => Step::Conflicted,
+        LandOutcome::Conflicted => settle(repo, &workspace, &trunk, now)?,
         // Someone else moved the trunk between the read and the land. The
         // caller's next round picks this workspace up again.
         LandOutcome::NothingToLand
@@ -69,21 +78,55 @@ fn step(repo: &dyn Repo, id: &WorkspaceId) -> Result<Step, RepoError> {
     })
 }
 
-/// Bring every workspace onto the trunk and land every finished change that is
-/// clean, one at a time.
+/// Land a change that holds conflicts, with the built-in verdict for each.
+fn settle(
+    repo: &dyn Repo,
+    workspace: &Workspace,
+    trunk: &CommitId,
+    now: SystemTime,
+) -> Result<Step, RepoError> {
+    let verdicts = reconcile::builtin(repo, workspace, now)?;
+    let description = reconcile::describe(&workspace.id, &verdicts);
+    let landed = repo.reconcile(&workspace.id, trunk, verdicts.clone(), &description)?;
+    Ok(match landed {
+        LandOutcome::Landed { trunk } => {
+            let workspace = workspace.id.clone();
+            Step::Reconciled(
+                trunk,
+                Reconciled {
+                    workspace,
+                    verdicts,
+                },
+            )
+        }
+        LandOutcome::Conflicted => Step::Conflicted,
+        // As in `step`: the next round picks this workspace up again.
+        LandOutcome::NothingToLand
+        | LandOutcome::TrunkMoved { .. }
+        | LandOutcome::NotFastForward => Step::Settled,
+    })
+}
+
+/// Bring every workspace onto the trunk and land every finished change, one
+/// at a time. A change that holds a conflict lands too: first as its author
+/// saved it, then the volume's verdict on each conflicted path, in one move
+/// of the trunk. See [`Repo::reconcile`] and the crate documentation for the
+/// verdicts.
 ///
 /// Workspaces named in `first` are served first, in that order, so that the
 /// change finished earliest wins when two of them touch the same file. The
 /// rest follow in id order. After a landing the others are rebased onto it and
 /// tried again, so one pass leaves nothing behind that could have landed.
 ///
-/// A pass over a volume where nothing can move changes nothing and logs nothing.
+/// `now` goes into the name of a file that keeps the losing side of a
+/// conflict. A pass over a volume where nothing can move changes nothing and
+/// logs nothing.
 ///
 /// # Errors
 ///
 /// [`RepoError`] only if the volume cannot list its workspaces. A failure
 /// inside one workspace goes into [`Report::failed`] and the pass continues.
-pub fn pass(repo: &dyn Repo, first: &[WorkspaceId]) -> Result<Report, RepoError> {
+pub fn pass(repo: &dyn Repo, first: &[WorkspaceId], now: SystemTime) -> Result<Report, RepoError> {
     let mut report = Report::default();
     let mut settled: Vec<WorkspaceId> = Vec::new();
     // Each round lands at least one change or ends the pass, and a workspace
@@ -101,12 +144,18 @@ pub fn pass(repo: &dyn Repo, first: &[WorkspaceId]) -> Result<Report, RepoError>
         });
         let mut moved = false;
         for workspace in &workspaces {
-            match step(repo, &workspace.id) {
+            match step(repo, &workspace.id, now) {
                 Ok(Step::Settled) => {}
                 Ok(Step::Landed(trunk)) => {
                     moved = true;
                     let workspace = workspace.id.clone();
                     report.landed.push(Landing { workspace, trunk });
+                }
+                Ok(Step::Reconciled(trunk, reconciled)) => {
+                    moved = true;
+                    let workspace = workspace.id.clone();
+                    report.landed.push(Landing { workspace, trunk });
+                    report.reconciled.push(reconciled);
                 }
                 Ok(Step::Conflicted) => {
                     if !report.conflicted.contains(&workspace.id) {

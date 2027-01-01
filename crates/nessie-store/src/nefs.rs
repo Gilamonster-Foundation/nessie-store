@@ -183,6 +183,11 @@ fn log_report(volume: &str, report: &Report) {
     for landing in &report.landed {
         tracing::info!(volume, workspace = %landing.workspace, trunk = %landing.trunk, "a change landed");
     }
+    for reconciled in &report.reconciled {
+        for (path, verdict) in &reconciled.verdicts {
+            tracing::info!(volume, workspace = %reconciled.workspace, %path, ?verdict, "a conflict was reconciled");
+        }
+    }
     for workspace in &report.conflicted {
         tracing::warn!(volume, %workspace, "a change is conflicted and waits for its owner");
     }

@@ -3,9 +3,11 @@
 //! a transaction.
 
 use crate::edit::{self, Staged};
+use crate::tree;
 use crate::volume::{
     Result, Volume, backend, bookmark, commit_id, commit_ref, first_parent, workspace_name,
 };
+use futures::StreamExt as _;
 use jj_lib::backend::CommitId;
 use jj_lib::commit::Commit;
 use jj_lib::merged_tree::MergedTree;
@@ -14,7 +16,7 @@ use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::RefName;
 use jj_lib::repo::Repo as _;
 use jj_lib::rewrite::rebase_commit;
-use nessie_repo::{CommitInfo, LandOutcome, RepoError, Workspace, WorkspaceId};
+use nessie_repo::{CommitInfo, LandOutcome, RepoError, RepoPath, Verdict, Workspace, WorkspaceId};
 
 /// Where one workspace stands, read from the commit graph. Nothing else
 /// records it.
@@ -290,6 +292,118 @@ impl Volume {
         self.move_trunk(pending.id(), format!("land {id}")).await?;
         Ok(LandOutcome::Landed {
             trunk: commit_id(pending.id()),
+        })
+    }
+
+    pub(crate) async fn reconcile(
+        &mut self,
+        id: &WorkspaceId,
+        expected_trunk: &nessie_repo::CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
+    ) -> Result<LandOutcome> {
+        let stack = self.stack(id).await?;
+        let Some(pending) = stack.pending() else {
+            return Ok(LandOutcome::NothingToLand);
+        };
+        let trunk = self.trunk()?;
+        if expected_trunk.as_bytes() != trunk.as_bytes() {
+            return Ok(LandOutcome::TrunkMoved {
+                trunk: commit_id(&trunk),
+            });
+        }
+        if *stack.base()? != trunk {
+            return Ok(LandOutcome::NotFastForward);
+        }
+        let store = self.repo.store().clone();
+        let trunk_tree = store
+            .get_commit_async(&trunk)
+            .await
+            .map_err(backend)?
+            .tree();
+        let working_tree = stack.working_copy.tree();
+
+        // Each conflict in the pending change: its path, its three sides if
+        // it has them, and whether the working copy still holds it.
+        let mut conflicts = Vec::new();
+        let mut stream = pending.tree().conflicts();
+        while let Some((jj_path, value)) = stream.next().await {
+            let value = value.map_err(backend)?;
+            let at_trunk = trunk_tree.path_value(&jj_path).await.map_err(backend)?;
+            let sides = at_trunk
+                .as_resolved()
+                .and_then(|at_trunk| tree::three_sides(&value, at_trunk));
+            let untouched = working_tree.path_value(&jj_path).await.map_err(backend)? == value;
+            let path = RepoPath::parse(jj_path.as_internal_file_string())
+                .map_err(|err| RepoError::Backend(err.to_string()))?;
+            conflicts.push((path, sides, untouched));
+        }
+        let found = |path: &RepoPath| conflicts.iter().find(|(p, ..)| p == path);
+        if conflicts.is_empty() {
+            return self.land(id, expected_trunk).await;
+        }
+        let settles = |(path, sides, untouched): &(RepoPath, Option<_>, bool)| {
+            sides.is_some() && *untouched && verdicts.iter().any(|(p, _)| p == path)
+        };
+        if !conflicts.iter().all(settles) {
+            return Ok(LandOutcome::Conflicted);
+        }
+
+        // The change as its author saved it, then the verdicts on top.
+        let mut settled = pending.tree();
+        for (path, sides, _) in &conflicts {
+            if let Some([_, _, incoming]) = sides {
+                settled = edit::set(settled, path, incoming.clone()).await?;
+            }
+        }
+        let settled = settled.resolve().await.map_err(backend)?;
+        let mut reconciled = settled.clone();
+        for (path, verdict) in &verdicts {
+            let Some((_, Some([_, at_trunk, incoming]), _)) = found(path) else {
+                continue;
+            };
+            match verdict {
+                Verdict::TakeIncoming => {}
+                Verdict::TakeTrunk => {
+                    reconciled = edit::set(reconciled, path, at_trunk.clone()).await?;
+                }
+                Verdict::KeepBoth { sibling } => {
+                    if sibling.is_root() || tree::node_at(&reconciled, sibling).await?.is_some() {
+                        return Err(RepoError::InvalidPath(format!(
+                            "{sibling} cannot take the other side of {path}"
+                        )));
+                    }
+                    edit::check_parents(&reconciled, sibling).await?;
+                    reconciled = edit::set(reconciled, sibling, incoming.clone()).await?;
+                    reconciled = edit::set(reconciled, path, at_trunk.clone()).await?;
+                }
+            }
+        }
+
+        let mut tx = self.repo.start_transaction();
+        let repo = tx.repo_mut();
+        // Rewritten in place: it keeps its change id, author and description.
+        let rewrite = repo.rewrite_commit(pending).await.set_tree(settled.clone());
+        let mut head = rewrite.write().await.map_err(backend)?;
+        if reconciled.tree_ids() != settled.tree_ids() {
+            // Authored by the server's own identity, as jj's settings name it.
+            head = repo
+                .new_commit(vec![head.id().clone()], reconciled)
+                .set_description(description)
+                .write()
+                .await
+                .map_err(backend)?;
+        }
+        // Carry what the working copy saved elsewhere onto the new trunk.
+        // This also moves the workspace and its bookmark.
+        rebase_commit(repo, stack.working_copy.clone(), vec![head.id().clone()])
+            .await
+            .map_err(backend)?;
+        repo.rebase_descendants().await.map_err(backend)?;
+        self.point_trunk(repo, head.id())?;
+        self.commit(tx, format!("reconcile {id}")).await?;
+        Ok(LandOutcome::Landed {
+            trunk: commit_id(head.id()),
         })
     }
 }

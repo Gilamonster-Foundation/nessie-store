@@ -25,7 +25,9 @@ pub(crate) enum Node {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Held {
     Nothing,
-    Dir,
+    /// A directory, with what it held: each entry's path below the
+    /// directory, and the file or link there.
+    Dir(Arc<BTreeMap<String, Node>>),
     /// A file or a link, never a conflict.
     Leaf(Node),
 }
@@ -34,7 +36,7 @@ impl Held {
     pub(crate) fn kind(&self) -> Option<EntryKind> {
         match self {
             Self::Nothing => None,
-            Self::Dir => Some(EntryKind::Dir),
+            Self::Dir(_) => Some(EntryKind::Dir),
             Self::Leaf(node) => Some(node.kind()),
         }
     }
@@ -224,7 +226,7 @@ fn combine(was: Option<&Node>, theirs: Option<&Node>, ours: Option<&Node>) -> Op
     }
     match (adds.as_slice(), removes.first()) {
         ([Held::Leaf(node)], None) => Some(node.clone()),
-        ([Held::Nothing | Held::Dir], None) => None,
+        ([Held::Nothing | Held::Dir(_)], None) => None,
         // ponytail: more than three sides are recorded as the first and the
         // last added and the first taken away. No sequence of trait calls
         // makes one today. Keep every side when one does.
@@ -268,17 +270,45 @@ fn held(tree: &Tree, path: &RepoPath) -> Held {
         // that still stands.
         Some(Node::Conflict(sides)) => sides.incoming.clone(),
         Some(leaf) => Held::Leaf(leaf.clone()),
-        None if is_dir(tree, path) => Held::Dir,
+        None if is_dir(tree, path) => {
+            let skip = path.as_str().len() + 1;
+            // ponytail: a conflict inside a directory side is left out.
+            // Keep it once conflicts can nest.
+            let inside = under(tree, path)
+                .into_iter()
+                .filter(|(_, node)| !matches!(node, Node::Conflict(_)))
+                .map(|(p, node)| (p.as_str()[skip..].to_owned(), node.clone()));
+            Held::Dir(Arc::new(inside.collect()))
+        }
         None => Held::Nothing,
     }
+}
+
+/// Make `path` hold what one side of a conflict held, in place of whatever
+/// is there.
+pub(crate) fn put(tree: &mut Tree, path: &RepoPath, held: &Held) -> Result<(), RepoError> {
+    match remove(tree, path) {
+        Ok(_) | Err(RepoError::NotFound(_)) => {}
+        Err(other) => return Err(other),
+    }
+    match held {
+        Held::Nothing => {}
+        Held::Leaf(node) => place(tree, path.clone(), node.clone())?,
+        Held::Dir(inside) => {
+            for (below, node) in inside.iter() {
+                let to = RepoPath::parse(&format!("{}/{below}", path.as_str()))?;
+                place(tree, to, node.clone())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One side made `a` a file and the other put files under `a/`: keep the tree
 /// well formed by recording a conflict at `a`, with the directory as a side.
 ///
-/// ponytail: the files under `a/` are dropped from the merged view, so the
-/// directory side says only that a directory was there. Keep its files inside
-/// the conflict when something has to put that side back.
+/// The files under `a/` leave the merged view and stay inside the conflict,
+/// on the side that had the directory.
 fn settle_clashes(tree: &mut Tree, [base, onto, change]: [&Tree; 3]) {
     let clashing: Vec<RepoPath> = tree
         .keys()

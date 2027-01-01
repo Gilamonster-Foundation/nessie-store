@@ -291,17 +291,22 @@ impl Volume {
         description: String,
     ) -> Result<()> {
         let mut tx = self.repo.start_transaction();
-        tx.repo_mut().set_local_bookmark_target(
+        self.point_trunk(tx.repo_mut(), target)?;
+        self.commit(tx, description).await
+    }
+
+    /// Point the trunk at `target` inside a transaction, and export it to git.
+    pub(crate) fn point_trunk(&self, repo: &mut MutableRepo, target: &CommitId) -> Result<()> {
+        repo.set_local_bookmark_target(
             RefName::new(&self.config.trunk),
             RefTarget::normal(target.clone()),
         );
-        let exported = export_trunk(tx.repo_mut(), &self.config.trunk);
+        let exported = export_trunk(repo, &self.config.trunk);
         // jj detached `HEAD` on the way, whether or not git took the trunk.
         // `HEAD` is a convenience for git clients: the landing stands or falls
         // without it, and the next landing or open writes it again.
         drop(attach_head(&self.dir.join("git"), &self.config.trunk));
-        exported?;
-        self.commit(tx, description).await
+        exported
     }
 
     /// Whether `signature` is the server's own identity.

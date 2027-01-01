@@ -7,7 +7,7 @@
 
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Side, Workspace, WorkspaceId,
+    Side, Verdict, Workspace, WorkspaceId,
 };
 use nessie_repo_mem::MemRepo;
 use nessie_workspace::{Mount, OpenFlags, Options};
@@ -88,6 +88,16 @@ impl Repo for Probe {
         expected_trunk: &CommitId,
     ) -> Result<LandOutcome, RepoError> {
         self.inner.land(workspace, expected_trunk)
+    }
+    fn reconcile(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
+    ) -> Result<LandOutcome, RepoError> {
+        self.inner
+            .reconcile(workspace, expected_trunk, verdicts, description)
     }
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {
         self.inner.operations(limit)

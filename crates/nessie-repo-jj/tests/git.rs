@@ -4,7 +4,7 @@
 mod common;
 
 use common::TempDir;
-use nessie_repo::{Edit, LandOutcome, Repo, RepoError, WorkspaceId};
+use nessie_repo::{Edit, LandOutcome, Repo, RepoError, Verdict, WorkspaceId};
 use nessie_repo_jj::{JjConfig, JjRepo};
 use std::io::Cursor;
 use std::path::Path;
@@ -334,5 +334,59 @@ fn a_change_is_authored_when_it_is_finished() {
     assert!(
         authored >= before_the_change,
         "authored at {authored}, before the change was made at {before_the_change}"
+    );
+}
+
+/// Whatever the verdict, each side of a reconciled conflict is a file in the
+/// trunk's history that plain git can read back byte for byte, and the two
+/// commits say who made which.
+#[test]
+fn every_side_of_a_reconciled_conflict_is_in_git_history() {
+    if !have_git("every_side_of_a_reconciled_conflict_is_in_git_history") {
+        return;
+    }
+    let dir = TempDir::new("reconciled");
+    let volume = dir.path().join("volume");
+    let repo = JjRepo::init(&volume, JjConfig::default()).expect("init");
+    let (alice, bob) = (ws("alice", "laptop"), ws("bob", "desk"));
+    repo.open_workspace(&alice).expect("open");
+    repo.open_workspace(&bob).expect("open");
+    change(
+        &repo,
+        &alice,
+        "plan.md",
+        b"where both began",
+        "start the plan",
+    );
+    land(&repo, &alice);
+    repo.rebase(&bob).expect("rebase");
+    change(&repo, &bob, "plan.md", b"bob's plan", "bob's plan");
+    change(&repo, &alice, "plan.md", b"alice's plan", "alice's plan");
+    land(&repo, &alice);
+    repo.rebase(&bob).expect("rebase");
+
+    // The verdict that keeps the least: the trunk's side, and no sibling.
+    let verdicts = vec![("plan.md".parse().expect("path"), Verdict::TakeTrunk)];
+    let trunk = repo.trunk().expect("trunk");
+    let landed = repo.reconcile(&bob, &trunk, verdicts, "reconcile plan.md");
+    assert!(
+        matches!(landed, Ok(LandOutcome::Landed { .. })),
+        "{landed:?}"
+    );
+
+    let git_dir = volume.join("git");
+    let show = |rev: &str| git(&git_dir, &["show", &format!("{rev}:plan.md")]);
+    assert_eq!(show("main"), "alice's plan", "the verdict");
+    assert_eq!(show("main~1"), "bob's plan", "the incoming side, as saved");
+    assert_eq!(show("main~2"), "alice's plan", "the trunk's side");
+    assert_eq!(show("main~3"), "where both began", "the base");
+    assert_eq!(
+        git(&git_dir, &["log", "--format=%an | %s", "-n", "3", "main"]),
+        "nessie-store | reconcile plan.md\nbob | bob's plan\nalice | alice's plan"
+    );
+    assert_eq!(
+        git(&git_dir, &["fsck", "--no-dangling", "--no-progress"]),
+        "",
+        "git fsck finds nothing to say"
     );
 }

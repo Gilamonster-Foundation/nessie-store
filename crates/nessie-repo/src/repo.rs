@@ -3,7 +3,9 @@
 use crate::error::RepoError;
 use crate::ids::CommitId;
 use crate::path::{RepoPath, WorkspaceId};
-use crate::types::{CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Side, Workspace};
+use crate::types::{
+    CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Side, Verdict, Workspace,
+};
 use std::io::Read;
 
 /// One volume: its trunk, its workspaces and its operation log.
@@ -172,6 +174,42 @@ pub trait Repo: Send + Sync {
         &self,
         workspace: &WorkspaceId,
         expected_trunk: &CommitId,
+    ) -> Result<LandOutcome, RepoError>;
+
+    /// Land the workspace's pending change although it holds conflicts,
+    /// together with one commit that settles them, in a single move of the
+    /// trunk.
+    ///
+    /// The pending change lands as its author saved it: at every conflicted
+    /// path it takes the incoming side, and it keeps its change id, its author
+    /// and its description. On top of it the volume makes one commit of its
+    /// own, described by `description`, that applies `verdicts`, one for each
+    /// conflicted path. The trunk moves to that commit. If no verdict changes
+    /// anything, there is no second commit and the trunk moves to the pending
+    /// change alone. Every side of every conflict is then in the trunk's
+    /// history, whatever the verdicts were.
+    ///
+    /// The trunk moves under the same checks as in [`land`](Self::land), and
+    /// only if every conflict in the pending change can be settled: it has a
+    /// verdict, its [`Sides`](crate::Sides) are known, and the working copy
+    /// has not saved over it. Every other case is a [`LandOutcome`] that says
+    /// why not, and changes nothing. A verdict for a path that holds no
+    /// conflict in the pending change is ignored, so a caller may pass one for
+    /// every conflict the working copy shows. A pending change with no
+    /// conflict lands as `land` lands it. Afterwards the workspace has nothing pending, sits
+    /// on the new trunk, and keeps what its working copy saved elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError::UnknownWorkspace`]. [`RepoError::InvalidPath`] when a
+    /// sibling is the root or is taken, and [`RepoError::NotADirectory`] when
+    /// it lies under a file. An error changes nothing.
+    fn reconcile(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
     ) -> Result<LandOutcome, RepoError>;
 
     /// The operation log, newest first, at most `limit` entries.

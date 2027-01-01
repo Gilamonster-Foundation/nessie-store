@@ -1,14 +1,25 @@
 //! The merge loop against the in-memory reference volume.
 
-use nessie_merge::{KEEP_OPERATIONS, Report, Wake, pass, run};
+use nessie_merge::{KEEP_OPERATIONS, Reconciled, Report, Wake, pass, run};
 use nessie_repo::{
     CommitId, CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Repo, RepoError, RepoPath,
-    Side, Workspace, WorkspaceId,
+    Side, Verdict, Workspace, WorkspaceId,
 };
 use nessie_repo_mem::MemRepo;
 use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
+
+/// 2026-12-31 09:35:12 UTC, the time every pass here is told it is.
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_709_712)
+}
+
+/// The name the losing side of `stem.txt` gets when `login` loses at that time.
+fn sibling(stem: &str, login: &str) -> String {
+    format!("{stem}.conflict-{login}-20261231T093512Z.txt")
+}
 
 fn ws(login: &str) -> WorkspaceId {
     WorkspaceId::new(login, "main").expect("valid id")
@@ -57,7 +68,7 @@ fn every_clean_change_lands_in_one_pass_and_everyone_ends_on_the_trunk() {
     save(&repo, &bob, "b.txt", "b");
     repo.open_workspace(&carol).expect("open");
 
-    let report = pass(&repo, &[]).expect("pass");
+    let report = pass(&repo, &[], now()).expect("pass");
 
     assert_eq!(landed(&report), ["alice", "bob"]);
     assert!(report.conflicted.is_empty() && report.failed.is_empty());
@@ -85,10 +96,10 @@ fn every_clean_change_lands_in_one_pass_and_everyone_ends_on_the_trunk() {
 fn a_pass_with_nothing_to_do_is_quiet_and_logs_nothing() {
     let repo = MemRepo::new();
     save(&repo, &ws("alice"), "a.txt", "a");
-    assert!(!pass(&repo, &[]).expect("pass").is_quiet());
+    assert!(!pass(&repo, &[], now()).expect("pass").is_quiet());
 
     let before = ops(&repo);
-    let report = pass(&repo, &[]).expect("pass");
+    let report = pass(&repo, &[], now()).expect("pass");
 
     assert!(report.is_quiet(), "{report:?}");
     assert_eq!(ops(&repo), before, "an idle pass records no operation");
@@ -102,48 +113,186 @@ fn the_workspace_that_finished_first_wins_the_same_file() {
     save(&repo, &bob, "shared.txt", "bob");
 
     // Id order would serve alice first. Bob finished first, so bob is named.
-    let report = pass(&repo, std::slice::from_ref(&bob)).expect("pass");
+    let report = pass(&repo, std::slice::from_ref(&bob), now()).expect("pass");
 
-    assert_eq!(landed(&report), ["bob"]);
+    assert_eq!(landed(&report), ["bob", "alice"], "both land, bob first");
+    let kept = sibling("shared", "alice");
     assert_eq!(
-        report.conflicted,
-        std::slice::from_ref(&alice),
-        "reported once, however many rounds ran"
+        report.reconciled,
+        [Reconciled {
+            workspace: alice.clone(),
+            verdicts: vec![(
+                path("shared.txt"),
+                Verdict::KeepBoth {
+                    sibling: path(&kept)
+                }
+            )],
+        }]
     );
-    assert!(report.failed.is_empty());
-    assert_eq!(read(&repo, &bob, "shared.txt"), "bob");
+    assert!(report.conflicted.is_empty() && report.failed.is_empty());
+    for id in [&alice, &bob] {
+        assert_eq!(
+            read(&repo, id, "shared.txt"),
+            "bob",
+            "the first keeps the name"
+        );
+        assert_eq!(read(&repo, id, &kept), "alice", "the second is beside it");
+    }
+    let log = repo.trunk_log(10).expect("log");
+    let told: Vec<(&str, &str)> = log
+        .iter()
+        .map(|c| {
+            (
+                c.author.as_str(),
+                c.description.lines().next().unwrap_or(""),
+            )
+        })
+        .collect();
     assert_eq!(
-        repo.trunk_log(10).expect("log").len(),
-        2,
-        "the conflicted change did not land"
+        told,
+        [
+            ("", "Reconcile alice's change with the trunk"),
+            ("alice", "alice saves shared.txt"),
+            ("bob", "bob saves shared.txt"),
+            ("", "create volume"),
+        ],
+        "alice's change landed as she saved it, and the verdict is the volume's commit"
     );
-    assert!(
-        repo.open_workspace(&alice).expect("open").pending.is_some(),
-        "it waits where it is"
+    assert_eq!(
+        log[0].description,
+        format!(
+            "Reconcile alice's change with the trunk\n\n\
+             shared.txt: kept both, alice's is {kept}\n\n\
+             Nefs-Rule: builtin\n"
+        )
     );
 }
 
+/// The invariant: after a pass, no workspace holds a conflict and nothing
+/// waits, however many changed the same file.
 #[test]
-fn a_conflict_blocks_nobody_and_lands_once_its_owner_fixes_it() {
+fn no_conflict_survives_a_pass() {
     let repo = MemRepo::new();
+    let all = [ws("alice"), ws("bob"), ws("carol"), ws("dave")];
+    for id in &all {
+        save(&repo, id, "shared.txt", id.login());
+        save(&repo, id, &format!("{}.txt", id.login()), "mine");
+    }
+
+    let report = pass(&repo, &[], now()).expect("pass");
+
+    assert_eq!(landed(&report), ["alice", "bob", "carol", "dave"]);
+    assert_eq!(report.reconciled.len(), 3, "everyone after the first");
+    assert!(report.conflicted.is_empty() && report.failed.is_empty());
+    let trunk = repo.trunk().expect("trunk");
+    for workspace in repo.workspaces().expect("workspaces") {
+        assert!(workspace.conflicts.is_empty(), "{} is clean", workspace.id);
+        assert!(
+            workspace.pending.is_none(),
+            "{} waits for nothing",
+            workspace.id
+        );
+        assert_eq!(workspace.base, trunk, "{} is on the trunk", workspace.id);
+    }
+    assert_eq!(read(&repo, &all[3], "shared.txt"), "alice");
+    for loser in ["bob", "carol", "dave"] {
+        assert_eq!(read(&repo, &all[0], &sibling("shared", loser)), loser);
+    }
+    assert!(pass(&repo, &[], now()).expect("pass").is_quiet());
+}
+
+#[test]
+fn a_removal_loses_to_a_change_and_nothing_else_is_written() {
+    let repo = MemRepo::new();
+    let (alice, bob, carol) = (ws("alice"), ws("bob"), ws("carol"));
+    save(&repo, &carol, "one.txt", "start");
+    save(&repo, &carol, "two.txt", "start");
+    pass(&repo, &[], now()).expect("pass");
+    for id in [&alice, &bob] {
+        repo.open_workspace(id).expect("open");
+        repo.rebase(id).expect("rebase");
+    }
+    // Alice changes one and removes two. Bob does the opposite.
+    let remove = |id: &WorkspaceId, p: &str| {
+        let edit = Edit::Remove { path: path(p) };
+        repo.apply(id, vec![edit]).expect("apply");
+    };
+    remove(&alice, "two.txt");
+    save(&repo, &alice, "one.txt", "alice changed one");
+    remove(&bob, "one.txt");
+    save(&repo, &bob, "two.txt", "bob changed two");
+
+    let report = pass(&repo, std::slice::from_ref(&alice), now()).expect("pass");
+
+    assert_eq!(landed(&report), ["alice", "bob"]);
+    assert_eq!(
+        report.reconciled[0].verdicts,
+        [
+            (path("one.txt"), Verdict::TakeTrunk),
+            (path("two.txt"), Verdict::TakeIncoming),
+        ]
+    );
+    for id in [&alice, &bob, &carol] {
+        assert_eq!(read(&repo, id, "one.txt"), "alice changed one");
+        assert_eq!(read(&repo, id, "two.txt"), "bob changed two");
+        let names: Vec<String> = repo
+            .list(id, &RepoPath::root())
+            .expect("list")
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["one.txt", "two.txt"], "no sibling for a removal");
+    }
+}
+
+#[test]
+fn a_sibling_name_that_is_taken_gets_a_number() {
+    let repo = MemRepo::new();
+    let (alice, bob) = (ws("alice"), ws("bob"));
+    save(&repo, &bob, &sibling("shared", "alice"), "already here");
+    save(&repo, &bob, "shared.txt", "bob");
+    save(&repo, &alice, "shared.txt", "alice");
+
+    pass(&repo, std::slice::from_ref(&bob), now()).expect("pass");
+
+    let second = "shared.conflict-alice-20261231T093512Z-2.txt";
+    assert_eq!(
+        read(&repo, &bob, &sibling("shared", "alice")),
+        "already here"
+    );
+    assert_eq!(read(&repo, &bob, second), "alice");
+    assert_eq!(read(&repo, &bob, "shared.txt"), "bob");
+}
+
+/// A conflict whose sides the volume cannot name gets no verdict. It is
+/// reported, it waits, and it holds nobody else up.
+#[test]
+fn a_conflict_with_no_known_sides_waits_and_blocks_nobody() {
+    let repo = Flaky::new(ws("nobody"));
+    repo.hide_sides.store(true, Ordering::SeqCst);
     let (alice, bob, carol) = (ws("alice"), ws("bob"), ws("carol"));
     save(&repo, &alice, "shared.txt", "alice");
     save(&repo, &bob, "shared.txt", "bob");
-    pass(&repo, std::slice::from_ref(&alice)).expect("pass");
-
     save(&repo, &carol, "c.txt", "c");
-    let report = pass(&repo, &[]).expect("pass");
-    assert_eq!(
-        landed(&report),
-        ["carol"],
-        "someone else's conflict does not hold carol back"
-    );
-    assert_eq!(report.conflicted, std::slice::from_ref(&bob));
 
+    let report = pass(&repo, std::slice::from_ref(&alice), now()).expect("pass");
+
+    assert_eq!(landed(&report), ["alice", "carol"]);
+    assert_eq!(
+        report.conflicted,
+        std::slice::from_ref(&bob),
+        "reported once, however many rounds ran"
+    );
+    assert!(report.reconciled.is_empty() && report.failed.is_empty());
+    assert!(
+        repo.open_workspace(&bob).expect("open").pending.is_some(),
+        "it waits where it is"
+    );
+
+    // Its owner can still settle it by saving over it, as before.
     save(&repo, &bob, "shared.txt", "both");
-    let report = pass(&repo, &[]).expect("pass");
+    let report = pass(&repo, &[], now()).expect("pass");
     assert_eq!(landed(&report), ["bob"]);
-    assert!(report.conflicted.is_empty());
     assert_eq!(read(&repo, &alice, "shared.txt"), "both");
 }
 
@@ -153,6 +302,8 @@ struct Flaky {
     broken: WorkspaceId,
     lands: AtomicUsize,
     list_fails: AtomicBool,
+    /// Report every conflict as one whose sides are not known.
+    hide_sides: AtomicBool,
     prunes: AtomicUsize,
 }
 
@@ -168,6 +319,7 @@ impl Flaky {
             broken,
             lands,
             list_fails,
+            hide_sides: AtomicBool::new(false),
             prunes,
         }
     }
@@ -217,7 +369,11 @@ impl Repo for Flaky {
         self.inner.finish(workspace, description)
     }
     fn rebase(&self, workspace: &WorkspaceId) -> Result<Workspace, RepoError> {
-        self.inner.rebase(workspace)
+        let mut state = self.inner.rebase(workspace)?;
+        if self.hide_sides.load(Ordering::SeqCst) {
+            state.conflicts.iter_mut().for_each(|c| c.sides = None);
+        }
+        Ok(state)
     }
     fn land(
         &self,
@@ -231,6 +387,16 @@ impl Repo for Flaky {
             ));
         }
         self.inner.land(workspace, expected_trunk)
+    }
+    fn reconcile(
+        &self,
+        workspace: &WorkspaceId,
+        expected_trunk: &CommitId,
+        verdicts: Vec<(RepoPath, Verdict)>,
+        description: &str,
+    ) -> Result<LandOutcome, RepoError> {
+        self.inner
+            .reconcile(workspace, expected_trunk, verdicts, description)
     }
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {
         self.inner.operations(limit)
@@ -249,7 +415,7 @@ fn a_failing_workspace_is_reported_once_and_the_rest_still_land() {
     save(&repo, &ws("bob"), "b.txt", "b");
     save(&repo, &ws("carol"), "c.txt", "c");
 
-    let report = pass(&repo, &[]).expect("pass");
+    let report = pass(&repo, &[], now()).expect("pass");
 
     assert_eq!(landed(&report), ["bob", "carol"]);
     assert_eq!(
@@ -266,7 +432,10 @@ fn a_failing_workspace_is_reported_once_and_the_rest_still_land() {
 fn a_volume_that_cannot_list_its_workspaces_fails_the_pass() {
     let repo = Flaky::new(ws("alice"));
     repo.list_fails.store(true, Ordering::SeqCst);
-    assert!(matches!(pass(&repo, &[]), Err(RepoError::Backend(_))));
+    assert!(matches!(
+        pass(&repo, &[], now()),
+        Err(RepoError::Backend(_))
+    ));
 }
 
 #[test]
@@ -289,13 +458,13 @@ fn the_loop_serves_wakes_in_order_survives_failures_and_ends_when_the_senders_go
 
     let mut reports = Vec::new();
     run(&repo, &wake, |report| {
-        reports.push((landed(report).join(","), report.conflicted.clone()))
+        reports.push((landed(report).join(","), report.reconciled.len()))
     });
 
     assert_eq!(
         reports,
-        [("bob".to_owned(), vec![alice.clone()])],
-        "one pass, bob first"
+        [("bob,alice".to_owned(), 1)],
+        "one pass, bob first, and alice's change reconciled after it"
     );
     assert_eq!(
         repo.prunes.load(Ordering::SeqCst),
