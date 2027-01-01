@@ -483,3 +483,46 @@ fn two_copies_come_to_the_same() {
     trunk.sort();
     assert!(trunk.iter().eq(files(&a).keys()));
 }
+
+/// Two names that differ in case, or in how an accent is written, are two files
+/// of a volume and one on most Macs. Neither may take the other's place there.
+#[test]
+fn names_that_a_disk_cannot_tell_apart_stay_two_files() {
+    let net = Net::new();
+    let (mut alice, a) = net.clone("alice", "laptop");
+    let (mut bob, b) = net.clone("bob", "laptop");
+    write(&a, "Read.md", "alice's");
+    write(&a, "caf\u{e9}", "alice's");
+    write(&b, "read.md", "bob's");
+    write(&b, "cafe\u{301}", "bob's");
+    let trunk = || {
+        let names = net.git(&["ls-tree", "-r", "--name-only", "-z", "main"]);
+        names.split_terminator('\0').count()
+    };
+    for _ in 0..2 {
+        alice.sync(NOW).expect("sync");
+        bob.sync(NOW).expect("sync");
+    }
+    assert_eq!(trunk(), 4);
+    for (top, whose) in [(&a, "alice's"), (&b, "bob's")] {
+        let held = files(top);
+        let absent = Status::of(top).expect("a status").in_the_way;
+        assert_eq!(held.len() + absent.len(), 4, "{held:?} {absent:?}");
+        let own = held.values().filter(|(_, text)| text == whose.as_bytes());
+        assert_eq!(own.count(), 2);
+    }
+
+    // Work goes on beside it, and the other file is not taken for gone.
+    write(&a, "Read.md", "alice's, again");
+    alice.sync(NOW).expect("sync");
+    bob.sync(NOW).expect("sync");
+    assert_eq!(trunk(), 4);
+    assert_eq!(net.git(&["show", "main:Read.md"]), "alice's, again");
+    assert_eq!(net.git(&["show", "main:read.md"]), "bob's");
+    // With one of them gone, there is room for the other.
+    fs::remove_file(a.join("Read.md")).expect("remove");
+    alice.sync(NOW).expect("sync");
+    alice.sync(NOW).expect("sync");
+    assert_eq!(trunk(), 3);
+    assert_eq!(read(&a, "read.md"), "bob's");
+}

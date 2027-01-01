@@ -175,6 +175,7 @@ auth_secret_ref = "vault:secret/ontap/cluster-01/api"
 A `[[volume]]` with an `[sshd]` table is a folder that stock `sshfs` mounts, where every save
 becomes a git commit under the GitHub login that made it. See
 [deploy/nefs/README.md](deploy/nefs/README.md) and [docs/design/nefs.md](docs/design/nefs.md).
+To work on a volume from a laptop that is sometimes offline, see [docs/nefs-client.md](docs/nefs-client.md).
 
 ## Build from source
 
