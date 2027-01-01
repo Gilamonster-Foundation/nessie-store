@@ -4,16 +4,19 @@
 use crate::volume::{Result, Volume, backend};
 use futures::{AsyncReadExt as _, StreamExt as _};
 use jj_lib::backend::{
-    CommitId, FileId, MergedTreeValue, MergedTreeValueExt as _, SymlinkId, TreeValue,
+    BackendError, CommitId, FileId, MergedTreeValue, MergedTreeValueExt as _, SymlinkId, TreeValue,
 };
 use jj_lib::git_backend::GitBackend;
+use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
 use jj_lib::repo_path::{RepoPath as JjPath, RepoPathBuf};
 use jj_lib::store::Store;
-use nessie_repo::{Conflict, Entry, EntryKind, RepoError, RepoPath, Side, Sides, WorkspaceId};
+use nessie_repo::{
+    self as api, Conflict, Delta, Entry, EntryKind, RepoError, RepoPath, Side, Sides, WorkspaceId,
+};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
@@ -186,6 +189,53 @@ impl Volume {
         Ok(found)
     }
 
+    /// The tree of any commit the volume holds.
+    async fn tree_of(&self, id: &api::CommitId) -> Result<MergedTree> {
+        let store = self.repo.store();
+        let commit = CommitId::from_bytes(id.as_bytes());
+        // jj's own root commit is no commit of the volume's.
+        if commit == *store.root_commit_id() {
+            return Err(RepoError::UnknownCommit(id.clone()));
+        }
+        match store.get_commit_async(&commit).await {
+            Ok(commit) => Ok(commit.tree()),
+            Err(BackendError::ObjectNotFound { .. } | BackendError::InvalidHashLength { .. }) => {
+                Err(RepoError::UnknownCommit(id.clone()))
+            }
+            Err(err) => Err(backend(err)),
+        }
+    }
+
+    pub(crate) async fn diff(
+        &self,
+        from: Option<&api::CommitId>,
+        to: &api::CommitId,
+    ) -> Result<Vec<Delta>> {
+        let store = self.repo.store();
+        let to = self.tree_of(to).await?;
+        let from = match from {
+            Some(from) => self.tree_of(from).await?,
+            None => store.empty_merged_tree(),
+        };
+        let size_of = sizes(store)?;
+        let mut deltas = Vec::new();
+        let mut stream = from.diff(&to, &EverythingMatcher);
+        while let Some(entry) = stream.next().await {
+            let after = entry.values.map_err(backend)?.after;
+            let now = match node(&after)? {
+                // A directory in a file's place reports its own files.
+                None | Some(Node::Dir) => None,
+                Some(node) => Some(kind(store, &entry.path, node, &size_of).await?),
+            };
+            let path = RepoPath::parse(entry.path.as_internal_file_string())
+                .map_err(|err| RepoError::Backend(err.to_string()))?;
+            deltas.push(Delta { path, now });
+        }
+        // jj walks directory by directory, the contract orders whole paths.
+        deltas.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(deltas)
+    }
+
     pub(crate) async fn entry(&self, id: &WorkspaceId, path: &RepoPath) -> Result<Entry> {
         let tree = self.working_copy(id).await?.tree();
         let node = node_at(&tree, path)
@@ -249,8 +299,20 @@ impl Volume {
         id: &WorkspaceId,
         path: &RepoPath,
     ) -> Result<Box<dyn Read + Send>> {
-        let tree = self.working_copy(id).await?.tree();
-        let file = match node_at(&tree, path).await? {
+        self.read_in(&self.working_copy(id).await?.tree(), path)
+            .await
+    }
+
+    pub(crate) async fn read_at(
+        &self,
+        commit: &api::CommitId,
+        path: &RepoPath,
+    ) -> Result<Box<dyn Read + Send>> {
+        self.read_in(&self.tree_of(commit).await?, path).await
+    }
+
+    async fn read_in(&self, tree: &MergedTree, path: &RepoPath) -> Result<Box<dyn Read + Send>> {
+        let file = match node_at(tree, path).await? {
             Some(Node::File { id, .. }) => id,
             Some(Node::Conflict) => return Err(RepoError::Conflicted(path.clone())),
             Some(Node::Symlink(_) | Node::Dir) => return Err(RepoError::NotAFile(path.clone())),

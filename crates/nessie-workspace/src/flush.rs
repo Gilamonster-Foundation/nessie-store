@@ -158,13 +158,6 @@ impl Mount {
                 batch.written.push(path);
             }
         }
-        if !edits.is_empty() {
-            // Written before the repository is called: after a crash the list
-            // may name a path that never landed, but never misses one that did.
-            let mut changed = st.changed.clone();
-            changed.extend(batch.removed.iter().chain(&batch.written).cloned());
-            self.spool.save_changed(&changed)?;
-        }
         Ok((edits, batch))
     }
 
@@ -177,8 +170,6 @@ impl Mount {
         batch: Batch,
         rewritten: &HashSet<RepoPath>,
     ) -> Result<(), Error> {
-        st.changed
-            .extend(batch.removed.iter().chain(&batch.written).cloned());
         for path in &batch.removed {
             spool::unmark(&self.spool.gone, path)?;
         }

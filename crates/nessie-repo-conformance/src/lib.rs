@@ -26,6 +26,7 @@
 
 mod concurrency;
 mod conflicts;
+mod diff;
 mod files;
 mod history;
 mod reconcile;
@@ -67,6 +68,10 @@ pub fn run_all(volumes: &dyn Volumes) {
     reconcile::a_verdict_can_take_either_side(volumes);
     reconcile::a_verdict_moves_what_each_side_held(volumes);
     reconcile::a_reconcile_that_cannot_settle_changes_nothing(volumes);
+    diff::a_diff_names_every_path_that_differs(volumes);
+    diff::a_diff_reports_files_not_directories(volumes);
+    diff::a_commit_reads_the_same_after_the_trunk_moves(volumes);
+    diff::an_unknown_commit_is_refused(volumes);
     history::state_survives_a_reopen(volumes);
     history::only_changes_are_logged(volumes);
     history::pruning_keeps_everything_but_old_operations(volumes);

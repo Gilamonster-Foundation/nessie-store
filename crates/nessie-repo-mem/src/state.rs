@@ -88,7 +88,7 @@ impl State {
     pub(crate) fn commit(&self, id: &CommitId) -> Result<&Commit, RepoError> {
         self.commits
             .get(id)
-            .ok_or_else(|| RepoError::Backend(format!("commit {id} is missing")))
+            .ok_or_else(|| RepoError::UnknownCommit(id.clone()))
     }
 
     fn slot(&self, id: &WorkspaceId) -> Result<&Slot, RepoError> {

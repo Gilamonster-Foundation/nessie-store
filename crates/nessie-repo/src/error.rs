@@ -1,5 +1,6 @@
 //! The error type every repository operation returns.
 
+use crate::ids::CommitId;
 use crate::path::{RepoPath, WorkspaceId};
 use thiserror::Error;
 
@@ -21,6 +22,10 @@ pub enum RepoError {
     /// The workspace has not been opened on this volume.
     #[error("workspace {0} does not exist")]
     UnknownWorkspace(WorkspaceId),
+
+    /// The volume holds no commit with this id.
+    #[error("commit {0} does not exist")]
+    UnknownCommit(CommitId),
 
     /// Nothing exists at this path.
     #[error("{0}: not found")]

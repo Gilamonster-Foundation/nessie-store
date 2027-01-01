@@ -4,7 +4,7 @@
 //! path lies under it, which is the rule the contract states for every
 //! implementation.
 
-use nessie_repo::{EntryKind, RepoError, RepoPath};
+use nessie_repo::{Delta, EntryKind, RepoError, RepoPath};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
@@ -103,6 +103,30 @@ pub(crate) fn conflicts(tree: &Tree) -> impl Iterator<Item = (&RepoPath, &Sides)
         Node::Conflict(sides) => Some((path, sides.as_ref())),
         _ => None,
     })
+}
+
+/// The bytes of the file at `path`.
+pub(crate) fn file(tree: &Tree, path: &RepoPath) -> Result<Arc<[u8]>, RepoError> {
+    match tree.get(path) {
+        Some(Node::File { data, .. }) => Ok(Arc::clone(data)),
+        Some(Node::Conflict(_)) => Err(RepoError::Conflicted(path.clone())),
+        Some(Node::Symlink(_)) => Err(RepoError::NotAFile(path.clone())),
+        None if is_dir(tree, path) => Err(RepoError::NotAFile(path.clone())),
+        None => Err(RepoError::NotFound(path.clone())),
+    }
+}
+
+/// The paths whose entries differ, in path order, with what `to` holds.
+pub(crate) fn diff(from: &Tree, to: &Tree) -> Vec<Delta> {
+    let paths: BTreeSet<_> = from.keys().chain(to.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|path| from.get(*path) != to.get(*path))
+        .map(|path| Delta {
+            path: path.clone(),
+            now: to.get(path).map(Node::kind),
+        })
+        .collect()
 }
 
 /// Refuse `path` if one of its parent directories is a stored entry.

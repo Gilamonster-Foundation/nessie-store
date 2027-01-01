@@ -158,15 +158,11 @@ impl Mount {
         if self.repo_kind(from)?.is_none() {
             return Ok(());
         }
-        let mut changed = st.changed.clone();
-        changed.extend([from.clone(), to.clone()]);
-        self.spool.save_changed(&changed)?;
         let edit = Edit::Rename {
             from: from.clone(),
             to: to.clone(),
         };
         self.repo.apply(&self.workspace, vec![edit])?;
-        st.changed = changed;
         let timed: Vec<RepoPath> = st.mtimes.keys().cloned().collect();
         for old in timed {
             if let Some(new) = moved(&old, from, to)

@@ -1,8 +1,7 @@
 //! The quiet period: when the writes stop, flush and finish the change.
 
 use crate::{Error, Mount};
-use nessie_repo::{RepoPath, Workspace};
-use std::collections::BTreeSet;
+use nessie_repo::{Delta, Workspace};
 use std::time::Instant;
 
 /// How many changed paths a description names before it only counts them.
@@ -10,12 +9,12 @@ const LISTED: usize = 40;
 
 /// The description of a finished change: a count, a blank line, then one path
 /// per line.
-fn describe(changed: &BTreeSet<RepoPath>) -> String {
+fn describe(changed: &[Delta]) -> String {
     // A blank line after the count, so git reads the count alone as the subject.
     let mut out = format!("{} file(s) changed\n", changed.len());
-    for path in changed.iter().take(LISTED) {
+    for delta in changed.iter().take(LISTED) {
         out.push('\n');
-        out.push_str(path.as_str());
+        out.push_str(delta.path.as_str());
     }
     if changed.len() > LISTED {
         out.push_str(&format!("\n... and {} more", changed.len() - LISTED));
@@ -37,7 +36,7 @@ impl Mount {
     /// time yet, or nothing had changed.
     ///
     /// The description is `"<n> file(s) changed"`, a blank line, then one
-    /// changed path per line, at most 40, then `"... and <k> more"`.
+    /// path per line that differs from the trunk commit the workspace sits on, at most 40, then `"... and <k> more"`.
     ///
     /// # Errors
     ///
@@ -66,7 +65,7 @@ impl Mount {
         // Held to the end, so no other flush adds to what is being described.
         let _serial = self.serialize();
         self.flush_serialized()?;
-        let description = {
+        {
             let mut st = self.lock();
             // Written while the flush ran: the repository may hold half a
             // save. Sealing waits for a quiet period that starts now.
@@ -75,15 +74,16 @@ impl Mount {
                 return Ok(None);
             }
             st.last_write = None;
-            if st.changed.is_empty() {
-                return Ok(None);
-            }
-            describe(&st.changed)
-        };
-        let workspace = self.repo.finish(&self.workspace, &description)?;
+        }
+        // Everything that will land, which is more than this working copy
+        // when an earlier change still waits: a finish folds into it. A file
+        // that came and went in between is in neither commit.
+        let workspace = self.repo.open_workspace(&self.workspace)?;
+        let changed = self
+            .repo
+            .diff(Some(&workspace.base), &workspace.working_copy.commit)?;
+        let workspace = self.repo.finish(&self.workspace, &describe(&changed))?;
         let mut st = self.lock();
-        st.changed.clear();
-        self.spool.save_changed(&st.changed)?;
         let sealed = workspace.working_copy.change != st.working_change;
         st.working_change = workspace.working_copy.change.clone();
         Ok(sealed.then_some(workspace))
@@ -94,9 +94,12 @@ impl Mount {
 mod tests {
     use super::*;
 
-    fn paths(n: usize) -> BTreeSet<RepoPath> {
+    fn paths(n: usize) -> Vec<Delta> {
         (0..n)
-            .map(|i| format!("f{i:03}").parse().expect("valid path"))
+            .map(|i| Delta {
+                path: format!("f{i:03}").parse().expect("valid path"),
+                now: None,
+            })
             .collect()
     }
 

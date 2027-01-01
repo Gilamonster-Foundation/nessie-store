@@ -24,7 +24,14 @@ All notable changes to nessie-store are documented here. The format follows
   mount just before it rebases the workspace, so the two conflict and both are kept. A working copy that
   conflicts is committed and reconciled at once. A file still open for writing at that moment is not covered.
 
+- **A commit message counts only what the commit changes.** A file that was written and removed again before the
+  change was finished was counted and named, such as the temporary file Finder saves through. A change that was
+  finished twice before it landed named only what the second part changed.
+
 ### Changed
+- **`nessie-repo`: `Repo::diff` and `Repo::read_at` read commits.** `diff` gives the files that differ between two
+  commits, and `read_at` opens a file as one commit holds it. `RepoError` gains `UnknownCommit`. This breaks
+  implementors of `Repo`, which gain two methods.
 - **`nessie-repo`: `Repo::reconcile` lands a conflicted change with a verdict per path.** The verdicts are
   `Verdict::KeepBoth`, `TakeTrunk` and `TakeIncoming`. The landing and the verdict commit are one operation
   and one move of the trunk, so the trunk never rests on the unsettled change. This breaks implementors of

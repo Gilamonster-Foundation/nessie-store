@@ -4,7 +4,7 @@ use crate::error::RepoError;
 use crate::ids::CommitId;
 use crate::path::{RepoPath, WorkspaceId};
 use crate::types::{
-    CommitInfo, Edit, Entry, LandOutcome, Operation, Pruned, Side, Verdict, Workspace,
+    CommitInfo, Delta, Edit, Entry, LandOutcome, Operation, Pruned, Side, Verdict, Workspace,
 };
 use std::io::Read;
 
@@ -114,6 +114,33 @@ pub trait Repo: Send + Sync {
         workspace: &WorkspaceId,
         path: &RepoPath,
         side: Side,
+    ) -> Result<Box<dyn Read + Send>, RepoError>;
+
+    /// The paths where commit `to` differs from commit `from`, in path order.
+    /// Without a `from`, everything `to` holds.
+    ///
+    /// A file differs if its content or its executable bit does. A rename is
+    /// two deltas: the old path, now nothing, and the new one. Only files,
+    /// links and conflicts are reported, because a directory is no more than
+    /// what is in it. The cost grows with what differs, not with the tree.
+    ///
+    /// Any commit the volume still holds can be named, on the trunk or in a
+    /// workspace. [`prune`](Self::prune) drops those that nothing leads to.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError::UnknownCommit`].
+    fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError>;
+
+    /// Open the file at `path` in `commit` for reading.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError::UnknownCommit`], and otherwise as [`read`](Self::read).
+    fn read_at(
+        &self,
+        commit: &CommitId,
+        path: &RepoPath,
     ) -> Result<Box<dyn Read + Send>, RepoError>;
 
     /// Apply `edits`, in order, to the workspace's working copy, as one
