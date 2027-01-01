@@ -96,7 +96,7 @@ pub fn import(cfg: &Config, name: &str, from: &str, branch: &str) -> anyhow::Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nessie_repo::{EntryKind, RepoPath, WorkspaceId};
+    use nessie_repo::{Edit, EntryKind, RepoError, RepoPath, WorkspaceId};
     use std::io::Read as _;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -213,5 +213,51 @@ mod tests {
             cfg.volume_dir("notes").exists(),
             "the refusal does not touch the volume"
         );
+    }
+
+    /// Regression: a submodule has no content in the volume, and one in the trunk
+    /// made every listing of its directory fail, and every read of the tree.
+    #[test]
+    fn a_submodule_in_the_source_is_not_there() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let src = dir.path().join("src");
+        let Some(()) = source(&src) else {
+            return;
+        };
+        let pointer = format!("160000,{},docs/lib", "9".repeat(40));
+        git(&src, &["update-index", "--add", "--cacheinfo", &pointer]);
+        git(&src, &["commit", "--quiet", "-m", "a submodule"]);
+        let cfg = config(&dir.path().join("data"));
+        import(&cfg, "notes", &src.display().to_string(), "trunk").expect("import");
+
+        let repo = JjRepo::open(&cfg.volume_dir("notes"), JjConfig::default()).expect("open");
+        let id = WorkspaceId::new("alice", "default").expect("id");
+        let workspace = repo.open_workspace(&id).expect("open");
+        let path = |path: &str| path.parse::<RepoPath>().expect("path");
+        let names = |dir: &str| {
+            let entries = repo.list(&id, &path(dir)).expect("a listing");
+            Vec::from_iter(entries.into_iter().map(|entry| entry.name))
+        };
+        assert_eq!(names("docs"), ["guide.md"]);
+        assert!(matches!(
+            repo.entry(&id, &path("docs/lib")),
+            Err(RepoError::NotFound(_))
+        ));
+        let all = repo.diff(None, &workspace.base).expect("a difference");
+        let all = all.iter().filter(|delta| delta.now.is_some());
+        assert_eq!(all.count(), 2, "the two files");
+
+        // Its name can be used, and a change beside it leaves it alone.
+        let write = |path| Edit::Write {
+            path,
+            contents: Box::new(&b"text"[..]),
+            executable: false,
+        };
+        repo.apply(&id, vec![write(path("docs/new"))])
+            .expect("write");
+        assert_eq!(names("docs"), ["guide.md", "new"]);
+        repo.apply(&id, vec![write(path("docs/lib/file"))])
+            .expect("write");
+        assert_eq!(names("docs/lib"), ["file"]);
     }
 }

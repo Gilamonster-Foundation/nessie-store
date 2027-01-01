@@ -48,6 +48,9 @@ pub(crate) fn node(value: &MergedTreeValue) -> Result<Option<Node>> {
             executable: *executable,
         },
         Some(TreeValue::Symlink(id)) => Node::Symlink(id.clone()),
+        // An import can bring one in. It names a commit of another repository,
+        // and the volume has nothing of it to show.
+        Some(TreeValue::GitSubmodule(_)) => return Ok(None),
         Some(other) => {
             return Err(RepoError::Backend(format!(
                 "a volume cannot hold {other:?}"
