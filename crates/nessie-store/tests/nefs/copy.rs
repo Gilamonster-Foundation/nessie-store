@@ -527,6 +527,18 @@ fn names_that_a_disk_cannot_tell_apart_stay_two_files() {
     assert_eq!(read(&a, "read.md"), "bob's");
 }
 
+/// Regression: a status swept the unfinished files of the store, and the pass of
+/// another program that was writing them failed.
+#[test]
+fn a_status_leaves_a_running_pass_alone() {
+    let net = Net::new();
+    let (_running, a) = net.clone("alice", "laptop");
+    let unfinished = a.join(".nefs-local/store/tmp/1-1");
+    write(&a, ".nefs-local/store/tmp/1-1", "half");
+    Status::of(&a).expect("a status");
+    assert!(unfinished.exists());
+}
+
 /// Regression: a child process has every lock of its parent until it runs its
 /// own program, so a copy that was just closed could seem to be in use.
 #[test]

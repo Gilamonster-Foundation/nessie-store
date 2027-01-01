@@ -275,7 +275,7 @@ impl Status {
 
     fn read(top: &Path) -> Result<Self, Error> {
         let state: State = state::load(&top.join(LOCAL).join("state.json"))?;
-        let store = DiskCas::open(top.join(LOCAL).join("store"))?;
+        let store = DiskCas::open_to_read(top.join(LOCAL).join("store"));
         let mut files = Files::open(top);
         // While the folder is between two trunks, what differs says nothing.
         let found = if state.fetching.is_some() {
