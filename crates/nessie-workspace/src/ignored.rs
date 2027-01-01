@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 
-/// Finder and Spotlight droppings, NFS silly-renames, editor swap, backup and
-/// lock files, and `4913`, the file vim creates to test a directory.
-const BUILT_IN: &[&str] = &[
+/// The names a volume never takes, as `.gitignore` patterns: Finder and
+/// Spotlight droppings, NFS silly-renames, editor swap, backup and lock files,
+/// and `4913`, the file vim creates to test a directory.
+pub const NEVER_COMMITTED: &[&str] = &[
     ".DS_Store",
     "._*",
     ".Spotlight-V100",
@@ -42,7 +43,7 @@ fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Gitignore, ignore::
 }
 
 pub(crate) fn built_in() -> Result<Gitignore, Error> {
-    parse(BUILT_IN.iter().copied()).map_err(|e| Error::Invalid(e.to_string()))
+    parse(NEVER_COMMITTED.iter().copied()).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 /// The ignore rules as one flush sees them. Each `.gitignore` is read once.

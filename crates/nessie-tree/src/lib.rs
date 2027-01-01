@@ -49,7 +49,7 @@ mod submit;
 pub mod wire;
 
 pub use apply::apply;
-pub use diff::diff;
+pub use diff::{MAX_DEPTH, diff};
 pub use nodes::{Nodes, digest};
 pub use publish::{Published, Trees};
 pub use submit::{Change, Refused};

@@ -103,6 +103,7 @@ cannot silently drift out of sync.
 | `nessie-workspace` | file-system view of one workspace: the working copy under a local spool, flushed in batches |
 | `nessie-tree` | the content-addressed tree of a volume's trunk: one id names every file, and each part is fetched and checked by its own id |
 | `nessie-sshd` | SSH server over volume workspaces: SFTP, and the commands of a client with its own copy; public-key logins, keys fetched per login and cached |
+| `nessie-nefs` | `nefs`, the client that keeps a volume as a plain local folder: works offline, and sends and fetches over `ssh` |
 <!-- crate-inventory:implemented END -->
 
 **Planned** — described here as design intent; **not yet implemented**:
@@ -174,6 +175,7 @@ auth_secret_ref = "vault:secret/ontap/cluster-01/api"
 A `[[volume]]` with an `[sshd]` table is a folder that stock `sshfs` mounts, where every save
 becomes a git commit under the GitHub login that made it. See
 [deploy/nefs/README.md](deploy/nefs/README.md) and [docs/design/nefs.md](docs/design/nefs.md).
+To work on a volume from a laptop that is sometimes offline, see [docs/nefs-client.md](docs/nefs-client.md).
 
 ## Build from source
 
