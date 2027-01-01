@@ -6,6 +6,12 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`nessie-tree`: the trunk as a content-addressed tree.** `Trees::publish` stores the tree of the trunk beside the
+  git history, in the on-disk blob store: one id names every file, and each directory and file is fetched and
+  checked by its own id. It starts from the last published commit, so the cost grows with the change. Nothing
+  serves the trees yet.
+
 ### Fixed
 - **A conflict no longer strands a change or hides a file.** In 0.5.0 a change that conflicted with the trunk
   stayed in its workspace, its file showed as zero bytes and could not be read, and saving over it discarded

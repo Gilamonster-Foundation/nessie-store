@@ -28,6 +28,7 @@ members = [
     "crates/nessie-repo-jj",
     "crates/nessie-merge",
     "crates/nessie-workspace",
+    "crates/nessie-tree",
     "crates/nessie-sshd",
 
     # Phase 2 — REST surface:
@@ -110,6 +111,9 @@ chrono = { version = "0.4", features = ["serde"] }
 
 # Hashing — BLAKE3 for content-addressed substrates, SHA-256 where ONTAP needs it
 blake3 = { version = "1", features = ["rayon"] }
+# Canonical encoding and ids of the published trees (nessie-tree). `dir-tree` is
+# an experimental feature, so its bytes may change with a new version.
+content-addressable = { version = "0.1.5", features = ["dir-tree"] }
 sha2 = "0.10"
 
 # gRPC (the REAPI / Bazel remote-cache face). tonic 0.12 tracks the workspace
