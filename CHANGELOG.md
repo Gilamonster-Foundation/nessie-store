@@ -10,12 +10,12 @@ All notable changes to nessie-store are documented here. The format follows
 - **`nessie-tree`: the trunk as a content-addressed tree.** `Trees::publish` stores the tree of the trunk beside the
   git history, in the on-disk blob store: one id names every file, and each directory and file is fetched and
   checked by its own id. It starts from the last published commit, so the cost grows with the change.
-- **`nessie-sshd`: a client can fetch a volume's trunk by content.** `ssh HOST nefs/0 root VOLUME trunk` answers with
-  the trunk commit and the root of its tree, and `ssh HOST nefs/0 get VOLUME` sends the bytes of the ids on its
+- **`nessie-sshd`: a client can fetch a volume's trunk by content.** `ssh HOST nefs/1 root VOLUME trunk` answers with
+  the trunk commit and the root of its tree, and `ssh HOST nefs/1 get VOLUME` sends the bytes of the ids on its
   input. This is the read half of the contract for a client that works offline from its own copy. The contract is in
-  `nessie_tree::wire`, and version 0 may change from release to release. A volume's first `root` stores every file
+  `nessie_tree::wire`, and version 1 does not change from now on. A volume's first `root` stores every file
   of the trunk a second time, under `trees/` in the data directory. Every other command is still refused.
-- **`nessie-sshd`: a client can send changes made to its own copy.** `nefs/0 have` says which nodes and contents the
+- **`nessie-sshd`: a client can send changes made to its own copy.** `nefs/1 have` says which nodes and contents the
   server lacks, `put` stores them, `submit` takes one change, and `status` says which changes have landed. A change
   is taken whole or not at all, and once however often it is sent. It lands under the login of the SSH key, and meets
   the trunk from the commit the client worked from. Its id is in the description of the commit that landed it, and

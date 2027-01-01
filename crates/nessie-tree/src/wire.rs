@@ -4,18 +4,21 @@
 //! encryption and the key are SSH's. Both halves use these types.
 //!
 //! ```text
-//! ssh HOST nefs/0 root VOLUME trunk      the trunk commit and its root
-//! ssh HOST nefs/0 get VOLUME < IDS       the bytes each id names
-//! ssh HOST nefs/0 have VOLUME < IDS      which of them the server lacks
-//! ssh HOST nefs/0 put VOLUME < PARTS     store nodes and contents
-//! ssh HOST nefs/0 submit VOLUME WORKSPACE CHANGE
+//! ssh HOST nefs/1 root VOLUME trunk      the trunk commit and its root
+//! ssh HOST nefs/1 get VOLUME < IDS       the bytes each id names
+//! ssh HOST nefs/1 have VOLUME < IDS      which of them the server lacks
+//! ssh HOST nefs/1 put VOLUME < PARTS     store nodes and contents
+//! ssh HOST nefs/1 submit VOLUME WORKSPACE CHANGE
 //!                                        take a change that is stored
-//! ssh HOST nefs/0 status VOLUME WORKSPACE < IDS
+//! ssh HOST nefs/1 status VOLUME WORKSPACE < IDS
 //!                                        which of these changes have landed
 //! ```
 //!
 //! The number after `nefs/` is [`VERSION`]. A server refuses a version it does
-//! not speak. Version 0 may change from release to release.
+//! not speak. The messages of a version do not change, except that an answer may
+//! get another field and [`Code`] another kind, and a client ignores a field it
+//! does not know. Anything else is a new version. A [`Change`](crate::Change) and
+//! the nodes of a tree are named by their bytes, so they never get a field.
 //!
 //! An answer starts with one line of JSON, a [`Reply`]. A refusal says why in
 //! `error`, and the command then exits with status 1. After a `get` the line
@@ -50,7 +53,7 @@ use serde::{Deserialize, Serialize};
 pub type Id = ClassifiedCid;
 
 /// The version of the contract.
-pub const VERSION: u32 = 0;
+pub const VERSION: u32 = 1;
 
 /// The most bytes a list of ids may take, which is about 17,000 ids.
 pub const MAX_LIST: u64 = 1024 * 1024;
@@ -106,6 +109,9 @@ pub enum Code {
     Busy,
     /// The server failed. The same request may work later.
     Server,
+    /// One that a later release added.
+    #[serde(other)]
+    Other,
 }
 
 /// The answer to `root`.

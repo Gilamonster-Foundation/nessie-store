@@ -4117,6 +4117,7 @@ dependencies = [
  "nessie-repo",
  "nessie-repo-mem",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
 ]
