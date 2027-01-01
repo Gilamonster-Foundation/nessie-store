@@ -28,6 +28,8 @@ All notable changes to nessie-store are documented here. The format follows
 - **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
 ### Changed
+- **`nessie-workspace`: a file that somebody else's change rewrote gets a new modified time.** It used to keep the time
+  the mount was opened, so an editor could not tell that its buffer was out of date.
 - **`nessie-repo`: `Repo::submit` takes a change made away from the volume.** It is given the trunk commit the author
   worked from and what they had already submitted from there, and meets the trunk from that point. A path changed on
   both sides is a conflict, and nothing newer is overwritten. `RepoError` gains `Busy`. This breaks implementors of

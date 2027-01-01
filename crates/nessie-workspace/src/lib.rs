@@ -38,8 +38,10 @@
 //!
 //! The repository stores no modification times. A file in `upper` reports its
 //! real one. A file this mount flushed keeps reporting the time it had when it
-//! was flushed, for as long as the mount lives. Every other repository file
-//! reports [`Options::epoch`].
+//! was flushed, for as long as the mount lives. One that somebody else's
+//! change rewrote reports when the mount noticed, which is at the next
+//! [`tick`](Mount::tick). Every other repository file reports
+//! [`Options::epoch`].
 //!
 //! # Calling it
 //!
@@ -68,7 +70,7 @@ pub use types::{Attrs, DirEntry, Handle, Kind, OpenFlags, Options, SetAttrs};
 
 use handles::Open;
 use ignore::gitignore::Gitignore;
-use nessie_repo::{ChangeId, Repo, RepoPath, WorkspaceId};
+use nessie_repo::{ChangeId, CommitId, Repo, RepoPath, WorkspaceId};
 use spool::Spool;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -93,8 +95,11 @@ pub struct Mount {
 struct State {
     handles: HashMap<u64, Open>,
     next_handle: u64,
-    /// The time each file had when it was flushed. See the crate documentation.
+    /// The time each file had when it was flushed, or when it was noticed that
+    /// somebody else's change rewrote it. See the crate documentation.
     mtimes: HashMap<RepoPath, SystemTime>,
+    /// The working copy that `mtimes` was last brought up to.
+    seen: CommitId,
     /// While a flush waits for the repository: the paths written meanwhile.
     in_flight: Option<HashSet<RepoPath>>,
     /// Whether anything was written or removed since the last tick.
@@ -139,6 +144,7 @@ impl Mount {
             handles: HashMap::new(),
             next_handle: 0,
             mtimes: HashMap::new(),
+            seen: opened.working_copy.commit,
             in_flight: None,
             // The spool may hold work from before a restart. Saying so costs
             // one look at it after the first quiet period.

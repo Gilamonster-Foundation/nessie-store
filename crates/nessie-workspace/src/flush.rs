@@ -3,11 +3,12 @@
 use crate::ignored::Ignores;
 use crate::spool::{self, At, Meta};
 use crate::{Error, Mount, State};
-use nessie_repo::{Edit, RepoError, RepoPath};
+use nessie_repo::{Edit, RepoError, RepoPath, Workspace};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// The paths one flush sends, kept to tidy the spool once it has landed.
 #[derive(Default)]
@@ -71,13 +72,15 @@ impl Mount {
             collected
         };
         let applied = if edits.is_empty() {
-            Ok(())
+            Ok(None)
         } else {
-            self.repo.apply(&self.workspace, edits).map(drop)
+            self.repo.apply(&self.workspace, edits).map(Some)
         };
         let mut st = self.lock();
         let rewritten = st.in_flight.take().unwrap_or_default();
-        applied?;
+        if let Some(applied) = applied? {
+            self.notice(&mut st, &applied, &batch)?;
+        }
         self.settle(&mut st, batch, &rewritten)
     }
 
@@ -85,7 +88,8 @@ impl Mount {
     pub(crate) fn flush_holding(&self, st: &mut State) -> Result<(), Error> {
         let (edits, batch) = self.collect(st)?;
         if !edits.is_empty() {
-            self.repo.apply(&self.workspace, edits)?;
+            let applied = self.repo.apply(&self.workspace, edits)?;
+            self.notice(st, &applied, &batch)?;
         }
         self.settle(st, batch, &HashSet::new())
     }
@@ -159,6 +163,36 @@ impl Mount {
             }
         }
         Ok((edits, batch))
+    }
+
+    /// Give a new time to every file that is not what it was when the mount last
+    /// looked, except those of `own`. An editor that has one open learns from
+    /// the time that its buffer is out of date.
+    ///
+    /// The caller holds the flush lock, or a flush would be taken for somebody
+    /// else's work.
+    pub(crate) fn notice(&self, st: &mut State, now: &Workspace, own: &Batch) -> Result<(), Error> {
+        let commit = &now.working_copy.commit;
+        if st.seen == *commit {
+            return Ok(());
+        }
+        let changed = match self.repo.diff(Some(&st.seen), commit) {
+            Ok(changed) => changed,
+            // Pruned since. What changed cannot be told any more.
+            Err(RepoError::UnknownCommit(_)) => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let own: HashSet<&RepoPath> = own.written.iter().collect();
+        let time = SystemTime::now();
+        for delta in changed.iter().filter(|delta| !own.contains(&delta.path)) {
+            if delta.now.is_some() {
+                st.mtimes.insert(delta.path.clone(), time);
+            } else {
+                st.mtimes.remove(&delta.path);
+            }
+        }
+        st.seen = commit.clone();
+        Ok(())
     }
 
     /// Delete from the spool what the repository now holds. `rewritten` are
