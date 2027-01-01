@@ -256,7 +256,8 @@ impl Default for TlsConfig {
     }
 }
 
-/// The `[sshd]` table: an SSH server that serves SFTP and nothing else.
+/// The `[sshd]` table: an SSH server that serves SFTP and the commands of a
+/// client with its own copy, and nothing else.
 ///
 /// The SSH user name is a GitHub login, and the keys that login may use are the
 /// ones GitHub publishes for it. Each login works in its own workspace of each

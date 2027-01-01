@@ -285,7 +285,7 @@ pub async fn start(plan: Plan) -> anyhow::Result<Started> {
         merging.push(merge(name, repo, woken, server.flusher())?);
     }
     let addr = server.local_addr();
-    tracing::info!(%addr, "SSH face listening (SFTP only)");
+    tracing::info!(%addr, "SSH face listening");
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(server.run(async {
         // An error means the sender was dropped, which is also a reason to stop.

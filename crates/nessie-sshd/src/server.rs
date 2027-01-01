@@ -95,17 +95,17 @@ impl Server {
         if config.tick.is_zero() {
             return Err(Error::Config("the tick must not be zero".into()));
         }
-        let mounts = Arc::new(Mounts::new(&config, volumes)?);
         let data_dir = config.data_dir.clone();
         let cache = data_dir.join("keys");
-        let left_over = mounts.clone();
+        let settings = config.clone();
         let prepared = spawn_blocking(move || {
+            let mounts = Arc::new(Mounts::new(&settings, volumes)?);
             fs::create_dir_all(data_dir.join("keys"))?;
             let key = host_key(&data_dir)?;
-            left_over.recover();
-            Ok::<_, Error>(key)
+            mounts.recover();
+            Ok::<_, Error>((key, mounts))
         });
-        let key = prepared
+        let (key, mounts) = prepared
             .await
             .map_err(|e| Error::HostKey(format!("preparing it panicked: {e}")))??;
 

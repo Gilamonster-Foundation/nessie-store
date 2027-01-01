@@ -1,4 +1,4 @@
-# nessie-store serving versioned volumes over SSH (SFTP only), and nothing on ZFS.
+# nessie-store serving versioned volumes over SSH, and nothing on ZFS.
 # See README.md in this directory.
 
 data_dir = "/data"

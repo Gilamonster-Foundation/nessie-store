@@ -4006,14 +4006,18 @@ name = "nessie-sshd"
 version = "0.5.1"
 dependencies = [
  "bytes",
+ "content-addressable",
  "nessie-merge",
  "nessie-repo",
  "nessie-repo-mem",
+ "nessie-tree",
  "nessie-workspace",
  "rand 0.10.2",
  "reqwest 0.12.28",
  "russh",
  "russh-sftp",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -4087,6 +4091,7 @@ dependencies = [
  "nessie-cas-disk",
  "nessie-repo",
  "nessie-repo-mem",
+ "serde",
  "tempfile",
  "thiserror 1.0.69",
 ]

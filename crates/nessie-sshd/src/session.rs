@@ -1,5 +1,7 @@
-//! One SSH connection: the login, and the refusal of everything but SFTP.
+//! One SSH connection: the login, and the refusal of everything but SFTP and
+//! the commands of a client with its own copy.
 
+use crate::commands;
 use crate::login::{self, Logins, Refusal};
 use crate::mounts::Mounts;
 use crate::sftp::Sftp;
@@ -9,7 +11,7 @@ use russh::server::{
     Auth, ChannelOpenHandle, Handler, Msg, PublicKeyOffer, Response, Session, VerifiedPublicKey,
 };
 use russh::{Channel, ChannelId, ChannelOpenFailure, Pty};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -33,8 +35,10 @@ pub(crate) struct Connection {
     offered: Option<(String, KeyData)>,
     /// Set once the login is authenticated.
     login: Option<String>,
-    /// Session channels that have not asked for a subsystem yet.
+    /// Session channels that have not asked for anything yet.
     channels: HashMap<ChannelId, Channel<Msg>>,
+    /// Channels a command runs on. It closes its channel when it is done.
+    commands: HashSet<ChannelId>,
     /// Dropped with the connection. Shutdown waits for that.
     alive: mpsc::Sender<()>,
 }
@@ -51,6 +55,7 @@ impl Connection {
             offered: None,
             login: None,
             channels: HashMap::new(),
+            commands: HashSet::new(),
             alive,
         }
     }
@@ -234,6 +239,7 @@ impl Handler for Connection {
         _session: &mut Session,
     ) -> Result<(), russh::Error> {
         self.channels.remove(&channel);
+        self.commands.remove(&channel);
         Ok(())
     }
 
@@ -242,6 +248,10 @@ impl Handler for Connection {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
+        // The end of a command's input is not the end of its answer.
+        if self.commands.contains(&channel) {
+            return Ok(());
+        }
         session.close(channel)
     }
 
@@ -295,12 +305,30 @@ impl Handler for Connection {
 
     async fn exec_request(
         &mut self,
-        channel: ChannelId,
-        _data: &[u8],
+        id: ChannelId,
+        data: &[u8],
         session: &mut Session,
     ) -> Result<(), russh::Error> {
-        self.no("a command", channel, session)?;
-        session.close(channel)
+        let line = std::str::from_utf8(data)
+            .ok()
+            .filter(|line| line.starts_with(commands::PREFIX));
+        let (Some(line), Some(login)) = (line, self.login.clone()) else {
+            self.no("a command", id, session)?;
+            return session.close(id);
+        };
+        let Some(channel) = self.channels.remove(&id) else {
+            return self.no("a second request on one channel", id, session);
+        };
+        session.channel_success(id)?;
+        self.commands.insert(id);
+        tokio::spawn(commands::run(
+            line.to_owned(),
+            login,
+            self.shared.mounts.clone(),
+            channel,
+            self.alive.clone(),
+        ));
+        Ok(())
     }
 
     async fn subsystem_request(

@@ -9,8 +9,12 @@ All notable changes to nessie-store are documented here. The format follows
 ### Added
 - **`nessie-tree`: the trunk as a content-addressed tree.** `Trees::publish` stores the tree of the trunk beside the
   git history, in the on-disk blob store: one id names every file, and each directory and file is fetched and
-  checked by its own id. It starts from the last published commit, so the cost grows with the change. Nothing
-  serves the trees yet.
+  checked by its own id. It starts from the last published commit, so the cost grows with the change.
+- **`nessie-sshd`: a client can fetch a volume's trunk by content.** `ssh HOST nefs/0 root VOLUME trunk` answers with
+  the trunk commit and the root of its tree, and `ssh HOST nefs/0 get VOLUME` sends the bytes of the ids on its
+  input. This is the read half of the contract for a client that works offline from its own copy. The contract is in
+  `nessie_tree::wire`, and version 0 may change from release to release. A volume's first `root` stores every file
+  of the trunk a second time, under `trees/` in the data directory. Every other command is still refused.
 
 ## [0.5.1] — 2027-01-01
 

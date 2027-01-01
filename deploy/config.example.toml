@@ -117,7 +117,7 @@ path = "/var/lib/nessie-store/cas"
 # A configured log that is missing or older than the last seen refuses everyone.
 # revocation_log = "/etc/nessie-store/revocation.json"
 
-# Versioned volumes over SSH (SFTP only). Each [[volume]] is a git-backed
+# Versioned volumes over SSH. Each [[volume]] is a git-backed
 # history under data_dir/volumes/<name>. Every login works in its own workspace
 # of a volume. What it saves is committed after quiet_secs with no write, and a
 # merge loop lands clean changes on the trunk in a line. Mount with stock sshfs:

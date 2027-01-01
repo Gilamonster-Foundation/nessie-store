@@ -14,6 +14,7 @@ content-addressable = { workspace = true }
 nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
 nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.1" }
 nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
+serde = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
