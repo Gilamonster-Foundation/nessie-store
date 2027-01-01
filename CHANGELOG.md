@@ -16,6 +16,11 @@ All notable changes to nessie-store are documented here. The format follows
   `nessie_tree::wire`, and version 0 may change from release to release. A volume's first `root` stores every file
   of the trunk a second time, under `trees/` in the data directory. Every other command is still refused.
 
+## [0.5.1] — 2027-01-01
+
+Two people can edit one file and both edits are kept. The on-disk formats are unchanged. The `Repo` contract gained
+methods, so an implementation of it outside this repository needs them.
+
 ### Fixed
 - **A conflict no longer strands a change or hides a file.** In 0.5.0 a change that conflicted with the trunk
   stayed in its workspace, its file showed as zero bytes and could not be read, and saving over it discarded
@@ -33,7 +38,6 @@ All notable changes to nessie-store are documented here. The format follows
   one file within `quiet_secs` of each other usually ended this way. The merge loop now flushes a workspace's
   mount just before it rebases the workspace, so the two conflict and both are kept. A working copy that
   conflicts is committed and reconciled at once. A file still open for writing at that moment is not covered.
-
 - **A commit message counts only what the commit changes.** A file that was written and removed again before the
   change was finished was counted and named, such as the temporary file Finder saves through. A change that was
   finished twice before it landed named only what the second part changed.
@@ -54,8 +58,7 @@ All notable changes to nessie-store are documented here. The format follows
   the incoming change hold at the conflicted path, each a file, a link, a directory or nothing. The new
   `Repo::read_side` reads one side's bytes. `nessie-repo-mem` and `nessie-repo-jj` both report them, and the
   conformance suite checks them. A conflict that does not come down to those three sides reports none. This
-  breaks implementors of `Repo`, which gain one method. Nothing reads the sides yet, so a conflicted path looks
-  the same through a mount as it did in 0.5.0.
+  breaks implementors of `Repo`, which gain one method.
 
 ## [0.5.0] — 2026-12-31
 
