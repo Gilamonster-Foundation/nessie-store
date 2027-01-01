@@ -1,5 +1,6 @@
 //! The quiet period: when the writes stop, flush and finish the change.
 
+use crate::flush::Batch;
 use crate::{Error, Mount};
 use nessie_repo::{Workspace, describe};
 use std::time::Instant;
@@ -13,6 +14,9 @@ impl Mount {
     /// that saw a write, the mount flushes and then calls
     /// [`Repo::finish`](nessie_repo::Repo::finish).
     ///
+    /// It also looks whether the workspace was rebased, and gives the files that
+    /// changed a new time.
+    ///
     /// Returns the workspace's state when a change was finished, so the caller
     /// can wake whatever lands pending changes. Returns `None` when it is not
     /// time yet, or nothing had changed.
@@ -25,6 +29,11 @@ impl Mount {
     /// Whatever the flush or the repository failed with. Nothing is lost: the
     /// next attempt comes one quiet period later.
     pub fn tick(&self, now: Instant) -> Result<Option<Workspace>, Error> {
+        {
+            let _serial = self.serialize();
+            let workspace = self.repo.open_workspace(&self.workspace)?;
+            self.notice(&mut self.lock(), &workspace, &Batch::default())?;
+        }
         {
             let mut st = self.lock();
             if std::mem::take(&mut st.touched) {

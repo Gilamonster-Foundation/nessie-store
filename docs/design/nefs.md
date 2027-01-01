@@ -131,9 +131,9 @@ served as its pointer file.** Nothing is smudged.
 - Reconciling has one built-in rule, keep both. Rules a volume writes for itself are phase 2.
 - A file still open for writing when someone else's change to it lands does not conflict. When
   it is closed it is committed on top and replaces the other version, which stays in history.
-- A file's modified time does not move when a landing rewrites it under an open editor, so the
-  editor may not notice, and its next save puts the old text back over the new. Both are still
-  in history.
+- A file's modified time moves at the next tick after a landing rewrote it, up to five seconds
+  later. An editor that checks the time before it saves then warns. One that does not puts the
+  old text back over the new. Both are still in history.
 - A conflict the server cannot reduce to two sides and a base stays in its workspace: the path
   shows as an empty file that cannot be read until its owner saves over it.
 - Files are held whole in memory while they are read from or committed to a volume.

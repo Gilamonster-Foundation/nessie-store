@@ -315,3 +315,57 @@ fn a_removal_the_repository_already_made_does_not_fail_the_flush() {
     assert!(!bob_dir.path().join("gone/a.txt").exists());
     assert_eq!(names(&bob, ""), ["b.txt"]);
 }
+
+/// An editor asks for a file's time to notice that its buffer is out of date.
+/// What somebody else landed used to show the time the mount was opened.
+#[test]
+fn a_file_that_a_landing_rewrote_has_a_new_time() {
+    let f = fixture();
+    let t0 = Instant::now();
+    for p in ["plan.md", "mine.md", "same.md", "gone.md"] {
+        put(&f.mount, p, b"zero");
+    }
+    f.mount.tick(t0).expect("tick");
+    f.mount
+        .tick(t0 + secs(120))
+        .expect("tick")
+        .expect("finished");
+    let land = |login: &str| {
+        f.repo.rebase(&id(login)).expect("rebase");
+        let trunk = f.repo.trunk().expect("trunk");
+        let landed = f.repo.land(&id(login), &trunk).expect("land");
+        assert!(matches!(landed, LandOutcome::Landed { .. }), "{landed:?}");
+    };
+    let time = |p: &str| f.mount.stat(&path(p)).map(|attrs| attrs.mtime);
+    land("alice");
+    f.mount.tick(t0 + secs(121)).expect("tick");
+    let before = ["plan.md", "mine.md", "same.md"].map(|p| time(p).expect("stat"));
+
+    // Bob changes one file, removes one and adds one. Alice has one of her own
+    // on the way, which the same rebase carries.
+    let spool = tempfile::tempdir().expect("a directory");
+    f.repo.open_workspace(&id("bob")).expect("bob");
+    let bob = mount(&f.repo, &id("bob"), &spool.path().join("bob"));
+    put(&bob, "plan.md", b"bob's");
+    put(&bob, "new.md", b"bob's");
+    bob.remove(&path("gone.md")).expect("remove");
+    bob.tick(t0 + secs(200)).expect("tick");
+    bob.tick(t0 + secs(320)).expect("tick").expect("finished");
+    land("bob");
+    put(&f.mount, "mine.md", b"one");
+    let mine = time("mine.md").expect("stat");
+    f.mount.flush().expect("flush");
+    f.repo.rebase(&id("alice")).expect("rebase");
+    f.mount.tick(t0 + secs(321)).expect("tick");
+
+    assert_eq!(get(&f.mount, "plan.md"), b"bob's");
+    assert!(time("plan.md").expect("stat") > before[0]);
+    assert!(time("new.md").expect("stat") > before[0]);
+    assert!(time("gone.md").is_err());
+    assert_eq!(time("mine.md").expect("stat"), mine, "her own save");
+    assert_eq!(time("same.md").expect("stat"), before[2], "nobody's");
+    // And it stays at that, tick after tick.
+    let after = time("plan.md").expect("stat");
+    f.mount.tick(t0 + secs(322)).expect("tick");
+    assert_eq!(time("plan.md").expect("stat"), after);
+}
