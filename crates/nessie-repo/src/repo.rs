@@ -239,6 +239,34 @@ pub trait Repo: Send + Sync {
         description: &str,
     ) -> Result<LandOutcome, RepoError>;
 
+    /// Take a change that was made away from the volume, and leave it as the
+    /// workspace's pending change on the current trunk.
+    ///
+    /// Its author worked on their own copy: the trunk commit `base`, with the
+    /// edits `before` already made to it. The change is `edits`, made on top of
+    /// that. `before` is what its author had already submitted from the same
+    /// base. It is not part of the change, and only says what its author saw.
+    ///
+    /// The change is combined with the trunk as [`rebase`](Self::rebase)
+    /// combines one, from what its author saw and not from what the trunk holds
+    /// by now. So a path that has changed on the trunk since is a conflict, and
+    /// nothing newer is overwritten. The change is described by `description`,
+    /// and is pending even if the trunk already holds all of it.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError::UnknownWorkspace`], [`RepoError::UnknownCommit`].
+    /// [`RepoError::Busy`] if the workspace has a pending change, or saves in
+    /// its working copy. Otherwise as [`apply`](Self::apply).
+    fn submit(
+        &self,
+        workspace: &WorkspaceId,
+        base: &CommitId,
+        before: Vec<Edit>,
+        edits: Vec<Edit>,
+        description: &str,
+    ) -> Result<Workspace, RepoError>;
+
     /// The operation log, newest first, at most `limit` entries.
     ///
     /// # Errors

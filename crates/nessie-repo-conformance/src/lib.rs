@@ -30,6 +30,7 @@ mod diff;
 mod files;
 mod history;
 mod reconcile;
+mod submit;
 mod support;
 
 use nessie_repo::Repo;
@@ -68,6 +69,10 @@ pub fn run_all(volumes: &dyn Volumes) {
     reconcile::a_verdict_can_take_either_side(volumes);
     reconcile::a_verdict_moves_what_each_side_held(volumes);
     reconcile::a_reconcile_that_cannot_settle_changes_nothing(volumes);
+    submit::a_submitted_change_lands_on_a_trunk_that_moved(volumes);
+    submit::a_path_changed_on_both_sides_conflicts(volumes);
+    submit::a_later_change_builds_on_an_earlier_one(volumes);
+    submit::a_busy_workspace_and_a_bad_change_are_refused(volumes);
     diff::a_diff_names_every_path_that_differs(volumes);
     diff::a_diff_reports_files_not_directories(volumes);
     diff::a_commit_reads_the_same_after_the_trunk_moves(volumes);

@@ -414,6 +414,17 @@ impl Repo for Flaky {
     ) -> Result<Box<dyn Read + Send>, RepoError> {
         self.inner.read_side(workspace, path, side)
     }
+    fn submit(
+        &self,
+        workspace: &WorkspaceId,
+        base: &CommitId,
+        before: Vec<Edit>,
+        edits: Vec<Edit>,
+        description: &str,
+    ) -> Result<Workspace, RepoError> {
+        self.inner
+            .submit(workspace, base, before, edits, description)
+    }
     fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError> {
         self.inner.diff(from, to)
     }

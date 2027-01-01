@@ -10,11 +10,12 @@ use crate::volume::{
 use futures::StreamExt as _;
 use jj_lib::backend::CommitId;
 use jj_lib::commit::Commit;
+use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::RefName;
-use jj_lib::repo::Repo as _;
+use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::rewrite::rebase_commit;
 use nessie_repo::{CommitInfo, LandOutcome, RepoError, RepoPath, Verdict, Workspace, WorkspaceId};
 
@@ -164,17 +165,74 @@ impl Volume {
                 .map_err(backend)?;
             let mut tx = self.repo.start_transaction();
             let repo = tx.repo_mut();
-            let working_copy = repo
-                .new_commit(vec![trunk.id().clone()], trunk.tree())
-                .set_author(self.author(id))
-                .write()
-                .await
-                .map_err(backend)?;
-            let target = working_copy.id().clone();
-            repo.set_wc_commit(name, target.clone()).map_err(backend)?;
-            repo.set_local_bookmark_target(RefName::new(&bookmark(id)), RefTarget::normal(target));
+            self.start_on(repo, id, &trunk).await?;
             self.commit(tx, format!("open workspace {id}")).await?;
         }
+        self.describe(id).await
+    }
+
+    /// Give the workspace a new, empty working copy on top of `parent`.
+    async fn start_on(
+        &self,
+        repo: &mut MutableRepo,
+        id: &WorkspaceId,
+        parent: &Commit,
+    ) -> Result<()> {
+        let fresh = repo
+            .new_commit(vec![parent.id().clone()], parent.tree())
+            .set_author(self.author(id))
+            .write()
+            .await
+            .map_err(backend)?;
+        let target = fresh.id().clone();
+        repo.set_wc_commit(workspace_name(id), target.clone())
+            .map_err(backend)?;
+        repo.set_local_bookmark_target(RefName::new(&bookmark(id)), RefTarget::normal(target));
+        Ok(())
+    }
+
+    pub(crate) async fn submit(
+        &mut self,
+        id: &WorkspaceId,
+        base: &nessie_repo::CommitId,
+        before: Vec<Staged>,
+        edits: Vec<Staged>,
+        description: &str,
+    ) -> Result<Workspace> {
+        let stack = self.stack(id).await?;
+        let saved = stack.working_copy.tree_ids() != stack.parent.tree_ids();
+        if stack.pending().is_some() || saved {
+            return Err(RepoError::Busy(id.clone()));
+        }
+        let seen = edit::apply_all(self.tree_of(base).await?, before).await?;
+        let made = edit::apply_all(seen.clone(), edits).await?;
+        let trunk = self.trunk()?;
+        let store = self.repo.store();
+        let on = store.get_commit_async(&trunk).await.map_err(backend)?;
+        // The merge a rebase makes: what turned `seen` into `made`, on the trunk.
+        let label = |what: &str| format!("{what} {id}");
+        let tree = MergedTree::merge(Merge::from_vec(vec![
+            (on.tree(), "trunk".to_owned()),
+            (seen, label("what was seen by")),
+            (made, label("change of")),
+        ]))
+        .await
+        .map_err(backend)?;
+        let mut tx = self.repo.start_transaction();
+        let repo = tx.repo_mut();
+        let sealed = repo
+            .new_commit(vec![trunk], tree)
+            .set_description(description)
+            .set_author(self.author(id))
+            .write()
+            .await
+            .map_err(backend)?;
+        self.start_on(repo, id, &sealed).await?;
+        // It was empty, and nothing names it by now.
+        repo.record_abandoned_commit(&stack.working_copy);
+        repo.rebase_descendants().await.map_err(backend)?;
+        self.commit(tx, format!("submit {id}: {description}"))
+            .await?;
         self.describe(id).await
     }
 
@@ -184,14 +242,7 @@ impl Volume {
         edits: Vec<Staged>,
     ) -> Result<Workspace> {
         let working_copy = self.working_copy(id).await?;
-        let mut tree = working_copy.tree();
-        for staged in edits {
-            tree = edit::apply(tree, staged).await?;
-        }
-        // An edit over a conflicted path leaves that path the same on every
-        // side. Resolving folds such sides away, so that a tree with no
-        // conflict left is stored as a plain tree.
-        let tree = tree.resolve().await.map_err(backend)?;
+        let tree = edit::apply_all(working_copy.tree(), edits).await?;
         if tree.tree_ids() != working_copy.tree_ids() {
             let mut tx = self.repo.start_transaction();
             let repo = tx.repo_mut();
@@ -228,16 +279,7 @@ impl Volume {
             .write()
             .await
             .map_err(backend)?;
-            let fresh = repo
-                .new_commit(vec![sealed.id().clone()], sealed.tree())
-                .set_author(self.author(id))
-                .write()
-                .await
-                .map_err(backend)?;
-            let target = fresh.id().clone();
-            repo.set_wc_commit(workspace_name(id), target.clone())
-                .map_err(backend)?;
-            repo.set_local_bookmark_target(RefName::new(&bookmark(id)), RefTarget::normal(target));
+            self.start_on(repo, id, &sealed).await?;
             if stack.pending().is_some() {
                 // The old working copy is folded in. Nothing names it by now,
                 // so abandoning it only keeps it from being carried along.

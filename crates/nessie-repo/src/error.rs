@@ -27,6 +27,11 @@ pub enum RepoError {
     #[error("commit {0} does not exist")]
     UnknownCommit(CommitId),
 
+    /// The workspace holds a change that has not landed, so it cannot take
+    /// another.
+    #[error("workspace {0} has a change that has not landed")]
+    Busy(WorkspaceId),
+
     /// Nothing exists at this path.
     #[error("{0}: not found")]
     NotFound(RepoPath),

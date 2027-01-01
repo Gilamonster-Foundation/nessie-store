@@ -28,7 +28,7 @@ use state::State;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tree::{Held, Node};
+use tree::{Held, Node, Tree};
 
 /// One in-memory volume. See the crate documentation.
 pub struct MemRepo {
@@ -83,6 +83,21 @@ fn stage(edit: Edit) -> Result<Staged, RepoError> {
         Edit::Remove { path } => Staged::Remove(path),
         Edit::Rename { from, to } => Staged::Rename(from, to),
     })
+}
+
+fn stage_all(edits: Vec<Edit>) -> Result<Vec<Staged>, RepoError> {
+    edits.into_iter().map(stage).collect()
+}
+
+fn edit(tree: &mut Tree, edits: Vec<Staged>) -> Result<(), RepoError> {
+    for edit in edits {
+        match edit {
+            Staged::Place(path, node) => tree::place(tree, path, node)?,
+            Staged::Remove(path) => drop(tree::remove(tree, &path)?),
+            Staged::Rename(from, to) => tree::rename(tree, &from, &to)?,
+        }
+    }
+    Ok(())
 }
 
 impl Repo for MemRepo {
@@ -202,7 +217,7 @@ impl Repo for MemRepo {
         let to = &state.commit(to)?.tree;
         Ok(match from {
             Some(from) => tree::diff(&state.commit(from)?.tree, to),
-            None => tree::diff(&tree::Tree::new(), to),
+            None => tree::diff(&Tree::new(), to),
         })
     }
 
@@ -216,19 +231,10 @@ impl Repo for MemRepo {
     }
 
     fn apply(&self, workspace: &WorkspaceId, edits: Vec<Edit>) -> Result<Workspace, RepoError> {
-        let staged = edits
-            .into_iter()
-            .map(stage)
-            .collect::<Result<Vec<_>, _>>()?;
+        let staged = stage_all(edits)?;
         let mut state = self.lock();
         let mut tree = state.working_tree(workspace)?.clone();
-        for edit in staged {
-            match edit {
-                Staged::Place(path, node) => tree::place(&mut tree, path, node)?,
-                Staged::Remove(path) => drop(tree::remove(&mut tree, &path)?),
-                Staged::Rename(from, to) => tree::rename(&mut tree, &from, &to)?,
-            }
-        }
+        edit(&mut tree, staged)?;
         state.save(workspace, tree)?;
         state.describe(workspace)
     }
@@ -262,6 +268,25 @@ impl Repo for MemRepo {
     ) -> Result<LandOutcome, RepoError> {
         self.lock()
             .reconcile(workspace, expected_trunk, &verdicts, description)
+    }
+
+    fn submit(
+        &self,
+        workspace: &WorkspaceId,
+        base: &CommitId,
+        before: Vec<Edit>,
+        edits: Vec<Edit>,
+        description: &str,
+    ) -> Result<Workspace, RepoError> {
+        let (before, edits) = (stage_all(before)?, stage_all(edits)?);
+        let mut state = self.lock();
+        state.check_idle(workspace)?;
+        let mut seen = (*state.commit(base)?.tree).clone();
+        edit(&mut seen, before)?;
+        let mut made = seen.clone();
+        edit(&mut made, edits)?;
+        state.submit(workspace, &seen, &made, description)?;
+        state.describe(workspace)
     }
 
     fn operations(&self, limit: usize) -> Result<Vec<Operation>, RepoError> {
