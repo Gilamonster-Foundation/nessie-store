@@ -40,6 +40,10 @@ pub(crate) struct State {
     pub(crate) synced: Option<i64>,
     /// Why the last pass did not.
     pub(crate) trouble: Option<String>,
+    /// How many bytes may be kept here. Only for a mounted copy, where contents
+    /// come when they are read and may go again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) budget: Option<u64>,
 }
 
 /// A change that was captured here.

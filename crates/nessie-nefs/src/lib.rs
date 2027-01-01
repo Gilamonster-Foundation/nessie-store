@@ -36,9 +36,9 @@
 mod copy;
 mod fetch;
 mod files;
+mod journal;
 mod remote;
 mod scan;
-mod send;
 mod state;
 
 pub use copy::{Copy, Report, Status};
