@@ -136,6 +136,7 @@ rand = "0.8"
 tempfile = "3"
 s3s = { workspace = true }
 nessie-s3 = { path = "../nessie-s3", version = "0.5.1" }
+nessie-nefs = { path = "../nessie-nefs", version = "0.5.1" }
 nessie-reapi = { path = "../nessie-reapi", version = "0.5.1" }
 bytes = { workspace = true }
 object_store = { workspace = true }

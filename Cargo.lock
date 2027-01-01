@@ -3898,6 +3898,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nessie-nefs"
+version = "0.5.1"
+dependencies = [
+ "clap",
+ "content-addressable",
+ "ignore",
+ "nessie-backend-core",
+ "nessie-cas-disk",
+ "nessie-repo",
+ "nessie-tree",
+ "nessie-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "nessie-nfs"
 version = "0.5.1"
 dependencies = [
@@ -4048,6 +4066,7 @@ dependencies = [
  "nessie-cas-store",
  "nessie-merge",
  "nessie-mtls",
+ "nessie-nefs",
  "nessie-nfs",
  "nessie-ontap-protocol",
  "nessie-reapi",

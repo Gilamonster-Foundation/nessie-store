@@ -30,6 +30,7 @@ members = [
     "crates/nessie-workspace",
     "crates/nessie-tree",
     "crates/nessie-sshd",
+    "crates/nessie-nefs",
 
     # Phase 2 — REST surface:
     "crates/nessie-ontap-protocol",

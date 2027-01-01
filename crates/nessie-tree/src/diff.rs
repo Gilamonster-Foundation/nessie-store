@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 /// make the server list them.
 const MAX_STEPS: usize = 2_000_000;
 
-/// How deep [`diff`] follows directories.
-const MAX_DEPTH: usize = 200;
+/// How deep [`diff`] follows directories. A file under more than this many
+/// cannot be sent to a server.
+pub const MAX_DEPTH: usize = 200;
 
 /// The changes that turn the tree `from` into the tree `to`, in the form
 /// [`apply`](crate::apply) takes: a link for each path that differs, or `None`
