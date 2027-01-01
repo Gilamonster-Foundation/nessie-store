@@ -125,6 +125,7 @@ fn run(cmd: Cmd) -> Result<(), Error> {
                 copy: name,
             };
             if let Some(gigabytes) = cache {
+                prepare(&folder)?;
                 Drive::create(remote, &folder, gigabytes * 1_000_000_000)?.sync()?;
                 println!("ready: nefs mount {}", folder.display());
                 return Ok(());
@@ -179,6 +180,22 @@ fn tell(done: Result<Report, Error>, trouble: &mut Option<String>) {
     }
 }
 
+/// Make `folder` a place to mount on. While nothing is mounted it is a plain
+/// directory, and what somebody saved there would be hidden by the next mount, so
+/// nobody can save there.
+fn prepare(folder: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(folder)?;
+    if std::fs::read_dir(folder)?.next().is_some() {
+        let folder = folder.display();
+        let why = format!("{folder} is not empty. Move what is in it first");
+        return Err(Error::Invalid(why));
+    }
+    Ok(std::fs::set_permissions(
+        folder,
+        Permissions::from_mode(0o500),
+    )?)
+}
+
 /// Serve the volume and have macOS mount it, until this program is stopped.
 fn mount(folder: &Path, every: Duration) -> Result<(), Error> {
     if !cfg!(target_os = "macos") {
@@ -190,17 +207,7 @@ fn mount(folder: &Path, every: Duration) -> Result<(), Error> {
     let drive = Arc::new(Drive::open(&folder)?);
     // One that a crash left behind answers nothing, and would be in the way.
     unmount(&folder);
-    std::fs::create_dir_all(&folder)?;
-    // While nothing is mounted it is a plain directory, and what somebody saved
-    // there would be hidden by the next mount.
-    if std::fs::read_dir(&folder)?.next().is_some() {
-        let why = format!(
-            "{} is not empty. Move what is in it first",
-            folder.display()
-        );
-        return Err(Error::Invalid(why));
-    }
-    std::fs::set_permissions(&folder, Permissions::from_mode(0o500))?;
+    prepare(&folder)?;
     let runtime = tokio::runtime::Runtime::new()?;
     let served = runtime.block_on(nessie_nefs::serve(drive.clone()))?;
     let options = format!(
