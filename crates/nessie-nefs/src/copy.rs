@@ -226,7 +226,7 @@ impl Status {
         let drive = !inside.exists();
         let dir = if drive { top } else { &inside };
         let state: State = state::load(&dir.join("state.json"))?;
-        let store = DiskCas::open(dir.join("store"))?;
+        let store = DiskCas::open_to_read(dir.join("store"));
         // While the folder is between two trunks, what differs says nothing.
         let found = if drive || state.fetching.is_some() {
             crate::scan::Scan::default()

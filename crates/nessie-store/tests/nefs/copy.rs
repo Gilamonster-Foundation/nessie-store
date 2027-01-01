@@ -550,3 +550,15 @@ fn a_copy_opens_again_while_other_programs_start() {
         assert!(failed.is_empty(), "{} times: {:?}", failed.len(), failed[0]);
     });
 }
+
+/// Regression: a status swept the unfinished files of the store, and the pass of
+/// another program that was writing them failed.
+#[test]
+fn a_status_leaves_a_running_pass_alone() {
+    let net = Net::new();
+    let (_running, a) = net.clone("alice", "laptop");
+    let unfinished = a.join(".nefs-local/store/tmp/1-1");
+    write(&a, ".nefs-local/store/tmp/1-1", "half");
+    Status::of(&a).expect("a status");
+    assert!(unfinished.exists());
+}

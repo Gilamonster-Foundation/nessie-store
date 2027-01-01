@@ -25,6 +25,10 @@ use tokio::task::JoinHandle;
 
 const ROOT: fileid3 = 1;
 
+/// How many files are open at most. macOS allows a program 256, and the store,
+/// the connections and `ssh` need some too.
+const OPEN: usize = 100;
+
 /// A drive that is being served.
 pub struct Served {
     face: Arc<Face>,
@@ -40,8 +44,7 @@ struct Face {
     closed: AtomicBool,
     owner: (u32, u32),
     names: Mutex<Names>,
-    /// The open files, for writing or only for reading.
-    open: Mutex<HashMap<(fileid3, bool), (Handle, Instant)>>,
+    open: Mutex<OpenFiles>,
     /// Which trunk the files that are only read were opened on.
     shown: Mutex<u64>,
     /// The directories being listed. A listing goes on with what it began with,
@@ -58,6 +61,9 @@ struct Row {
 }
 
 type Rows = Arc<Vec<Row>>;
+
+/// By number, and whether it can be written. With each when it was last used.
+type OpenFiles = HashMap<(fileid3, bool), (Handle, Instant)>;
 
 /// The number of every path that was ever asked for. Numbers are not used again.
 struct Names {
@@ -294,12 +300,30 @@ impl Face {
         } else {
             self.drive.was_read(&path);
         }
+        let open = self.keep(id, write, handle)?;
+        let done = work(handle).map_err(|e| status(&e));
+        drop(open);
+        done
+    }
+
+    /// Keep `handle` open for the next use of the file `id`. Nobody can close it
+    /// while the answer is held.
+    fn keep(&self, id: fileid3, write: bool, handle: Handle) -> Done<MutexGuard<'_, OpenFiles>> {
         let mut open = lock(&self.open);
         if let Some((other, _)) = open.insert((id, write), (handle, Instant::now())) {
             // Somebody else was as quick. Both are the same file.
             let _ = self.drive.mount.close(other);
         }
-        work(handle).map_err(|e| status(&e))
+        if open.len() > OPEN {
+            let oldest = open.iter().min_by_key(|(_, (_, used))| *used);
+            let oldest = oldest.map(|(key, _)| *key);
+            if let Some((handle, _)) = oldest.and_then(|key| open.remove(&key)) {
+                let closed = self.drive.mount.fsync(handle);
+                let closed = closed.and_then(|()| self.drive.mount.close(handle));
+                closed.map_err(|e| status(&e))?;
+            }
+        }
+        Ok(open)
     }
 
     /// Once another trunk is shown, what was open for reading is an old version,
@@ -374,9 +398,7 @@ impl Face {
         let handle = self.with_content(&path, || self.drive.mount.open_file(&path, how))?;
         let id = lock(&self.names).id(&path);
         self.close(id, false);
-        if let Some((other, _)) = lock(&self.open).insert((id, true), (handle, Instant::now())) {
-            let _ = self.drive.mount.close(other);
-        }
+        drop(self.keep(id, true, handle)?);
         Ok(id)
     }
 

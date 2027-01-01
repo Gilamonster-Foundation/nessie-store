@@ -217,18 +217,33 @@ fn mount(folder: &Path, every: Duration) -> Result<(), Error> {
         // Nobody listens any more only when this is over already.
         let _ = stop.send(());
     });
-    let (mut trouble, mut next) = (None, Instant::now());
+    // On a thread of its own: a large upload must not keep what is saved
+    // meanwhile from being taken in.
+    let (go, wanted) = mpsc::channel();
+    let sender = drive.clone();
+    std::thread::spawn(move || {
+        let mut trouble = None;
+        loop {
+            tell(sender.sync(), &mut trouble);
+            if wanted.recv_timeout(every) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                return;
+            }
+        }
+    });
+    let mut trouble = None;
     while stopped.recv_timeout(TICK) == Err(mpsc::RecvTimeoutError::Timeout) {
-        let saved = served
+        match served
             .settle(TICK)
-            .and_then(|()| drive.tick(Instant::now()));
-        let saved = saved.unwrap_or_else(|e| {
-            tell(Err(e), &mut trouble);
-            false
-        });
-        if saved || Instant::now() >= next {
-            tell(drive.sync(), &mut trouble);
-            next = Instant::now() + every;
+            .and_then(|()| drive.tick(Instant::now()))
+        {
+            Ok(saved) => {
+                trouble = None;
+                if saved {
+                    // It ends only with this program.
+                    let _ = go.send(());
+                }
+            }
+            e => tell(e.map(|_| Report::default()), &mut trouble),
         }
     }
     unmount(&folder);

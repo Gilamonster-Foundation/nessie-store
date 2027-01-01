@@ -361,6 +361,31 @@ fn a_drive_keeps_to_its_budget_and_drops_nothing_that_is_needed() {
     assert_eq!(drive.read("f1").expect("fetched again"), noise(2 * MB, 1));
 }
 
+/// Regression: NFS has no close, and every file of a large copy stayed open
+/// until the copy was over. macOS allows a program 256 open files.
+#[cfg(target_os = "linux")]
+#[test]
+fn many_files_can_be_written_in_one_go() {
+    let net = Net::new();
+    let mut drive = Mounted::new(&net, "alice", 100 * MB);
+    let text = |n| format!("file {n}").into_bytes();
+    for n in 0..400 {
+        drive.write(&format!("f{n}"), &text(n));
+    }
+    let spool = net.at(".alice-drive.nefs").join("spool");
+    let open = fs::read_dir("/proc/self/fd").expect("the open files");
+    let open = open.filter_map(|fd| fs::read_link(fd.ok()?.path()).ok());
+    let open = open.filter(|file| file.starts_with(&spool)).count();
+    assert!((1..=100).contains(&open), "{open}");
+    for n in 0..400 {
+        assert_eq!(drive.read(&format!("f{n}")).expect("read"), text(n));
+    }
+    drive.sync();
+    let (_bob, b) = net.clone("bob", "laptop");
+    let got = Vec::from_iter(files(&b).into_values().map(|(_, text)| text));
+    assert!(got.len() == 400 && (0..400).all(|n| got.contains(&text(n))));
+}
+
 /// A drive and a folder at work at random on the same few files, with outages
 /// and restarts. The drive keeps next to nothing.
 #[test]

@@ -234,13 +234,19 @@ impl Mount {
     ///
     /// [`Error::Invalid`] for a handle that is not open.
     pub fn fsync(&self, handle: Handle) -> Result<(), Error> {
-        let mut st = self.lock();
-        if let Open::Spool {
-            file, write: true, ..
-        } = st.handle(handle)?
-        {
-            file.sync_all()?;
-        }
+        let file = match self.lock().handle(handle)? {
+            Open::Spool {
+                file, write: true, ..
+            } => file.try_clone()?,
+            _ => return Ok(()),
+        };
+        // Without the lock: nobody else has to wait for the disk.
+        #[cfg(target_os = "macos")]
+        // What a program gets from `fsync` on a local disk there. `sync_all` also
+        // has the drive write out all it holds, which takes ten times as long.
+        rustix::fs::fsync(&file).map_err(io::Error::from)?;
+        #[cfg(not(target_os = "macos"))]
+        file.sync_all()?;
         Ok(())
     }
 

@@ -283,6 +283,7 @@ impl Repo for View {
     }
 
     fn finish(&self, id: &WorkspaceId, _: &str) -> Result<Workspace, RepoError> {
+        let _adding = self.sweep.read().unwrap_or_else(PoisonError::into_inner);
         let recorded = self.journal.edit(|state| {
             let tree = state.disk;
             self.journal.record(state, tree)
