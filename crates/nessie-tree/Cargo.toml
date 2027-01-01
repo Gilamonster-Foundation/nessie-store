@@ -1,0 +1,21 @@
+[package]
+name = "nessie-tree"
+description = "The content-addressed tree of a nessie-store volume's trunk: one id names every file, and each part is fetched and checked by its own id."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+content-addressable = { workspace = true }
+nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
+nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.1" }
+nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
+tempfile = "3"
