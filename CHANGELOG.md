@@ -27,6 +27,10 @@ All notable changes to nessie-store are documented here. The format follows
 - **`nessie-tree`: `diff` compares two trees, and `Trees::submit` takes a change made to one.**
 - **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
+### Fixed
+- **`nessie-nfsserve`: the cost of an NFS request no longer grows with the requests of the last minute.** Each one
+  looked at all of them, so a directory of 62,000 files listed with their details took three minutes of CPU.
+
 ### Changed
 - **`nessie-workspace`: a file that somebody else's change rewrote gets a new modified time.** It used to keep the time
   the mount was opened, so an editor could not tell that its buffer was out of date.
