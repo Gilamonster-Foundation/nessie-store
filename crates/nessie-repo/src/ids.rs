@@ -21,6 +21,19 @@ macro_rules! opaque_id {
             pub fn as_bytes(&self) -> &[u8] {
                 &self.0
             }
+
+            /// Read back what `Display` wrote. `None` for any other text.
+            #[must_use]
+            pub fn from_hex(text: &str) -> Option<Self> {
+                let digit = |b: u8| char::from(b).to_digit(16).and_then(|d| u8::try_from(d).ok());
+                let lower = !text.bytes().any(|b| b.is_ascii_uppercase());
+                let pairs = text.as_bytes().chunks(2);
+                let bytes = pairs.map(|pair| match *pair {
+                    [high, low] => Some(digit(high)? << 4 | digit(low)?),
+                    _ => None,
+                });
+                bytes.collect::<Option<_>>().filter(|_| lower).map(Self)
+            }
         }
 
         impl fmt::Display for $name {
@@ -59,6 +72,15 @@ opaque_id!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_reads_back_from_its_text_and_from_nothing_else() {
+        let id = CommitId::from_bytes([0x00, 0x9f, 0xff]);
+        assert_eq!(CommitId::from_hex(&id.to_string()), Some(id));
+        for bad in ["0", "0g", "009FFF", "../..", "é"] {
+            assert_eq!(CommitId::from_hex(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn ids_print_as_lowercase_hex() {

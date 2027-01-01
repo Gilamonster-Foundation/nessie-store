@@ -10,6 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 content-addressable = { workspace = true }
 nessie-backend-core = { path = "../nessie-backend-core", version = "0.5.1" }
 nessie-cas-disk = { path = "../nessie-cas-disk", version = "0.5.1" }

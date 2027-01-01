@@ -80,9 +80,10 @@ pub struct Volume {
     /// The role of each login. For a login with no entry the volume does not
     /// exist.
     pub access: BTreeMap<String, Role>,
-    /// Called with the workspace's id each time a tick finished a change in
-    /// it, so the caller can wake whatever lands pending changes. It runs on
-    /// a blocking thread and may block.
+    /// Called with the workspace's id each time a tick finished a change in it,
+    /// or a client with its own copy submitted one, so the caller can wake
+    /// whatever lands pending changes. It runs on a blocking thread and may
+    /// block.
     pub finished: Arc<dyn Fn(&WorkspaceId) + Send + Sync>,
 }
 

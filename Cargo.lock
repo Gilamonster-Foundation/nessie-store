@@ -4007,6 +4007,7 @@ version = "0.5.1"
 dependencies = [
  "bytes",
  "content-addressable",
+ "nessie-backend-core",
  "nessie-merge",
  "nessie-repo",
  "nessie-repo-mem",
@@ -4086,6 +4087,7 @@ dependencies = [
 name = "nessie-tree"
 version = "0.5.1"
 dependencies = [
+ "chrono",
  "content-addressable",
  "nessie-backend-core",
  "nessie-cas-disk",

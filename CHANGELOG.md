@@ -15,6 +15,13 @@ All notable changes to nessie-store are documented here. The format follows
   input. This is the read half of the contract for a client that works offline from its own copy. The contract is in
   `nessie_tree::wire`, and version 0 may change from release to release. A volume's first `root` stores every file
   of the trunk a second time, under `trees/` in the data directory. Every other command is still refused.
+- **`nessie-sshd`: a client can send changes made to its own copy.** `nefs/0 have` says which nodes and contents the
+  server lacks, `put` stores them, `submit` takes one change, and `status` says which changes have landed. A change
+  is taken whole or not at all, and once however often it is sent. It lands under the login of the SSH key, and meets
+  the trunk from the commit the client worked from. Its id is in the description of the commit that landed it, and
+  the client's own time beside it. Each copy has a workspace of its own, named by the client.
+- **`nessie-tree`: `diff` compares two trees, and `Trees::submit` takes a change made to one.**
+- **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
 ### Changed
 - **`nessie-repo`: `Repo::submit` takes a change made away from the volume.** It is given the trunk commit the author

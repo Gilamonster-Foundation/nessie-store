@@ -1,26 +1,8 @@
 //! The quiet period: when the writes stop, flush and finish the change.
 
 use crate::{Error, Mount};
-use nessie_repo::{Delta, Workspace};
+use nessie_repo::{Workspace, describe};
 use std::time::Instant;
-
-/// How many changed paths a description names before it only counts them.
-const LISTED: usize = 40;
-
-/// The description of a finished change: a count, a blank line, then one path
-/// per line.
-fn describe(changed: &[Delta]) -> String {
-    // A blank line after the count, so git reads the count alone as the subject.
-    let mut out = format!("{} file(s) changed\n", changed.len());
-    for delta in changed.iter().take(LISTED) {
-        out.push('\n');
-        out.push_str(delta.path.as_str());
-    }
-    if changed.len() > LISTED {
-        out.push_str(&format!("\n... and {} more", changed.len() - LISTED));
-    }
-    out
-}
 
 impl Mount {
     /// Tell the mount what time it is. Call this every few seconds.
@@ -82,39 +64,13 @@ impl Mount {
         let changed = self
             .repo
             .diff(Some(&workspace.base), &workspace.working_copy.commit)?;
-        let workspace = self.repo.finish(&self.workspace, &describe(&changed))?;
+        let workspace = self.repo.finish(
+            &self.workspace,
+            &describe(changed.iter().map(|delta| &delta.path)),
+        )?;
         let mut st = self.lock();
         let sealed = workspace.working_copy.change != st.working_change;
         st.working_change = workspace.working_copy.change.clone();
         Ok(sealed.then_some(workspace))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn paths(n: usize) -> Vec<Delta> {
-        (0..n)
-            .map(|i| Delta {
-                path: format!("f{i:03}").parse().expect("valid path"),
-                now: None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_description_counts_then_lists() {
-        assert_eq!(describe(&paths(2)), "2 file(s) changed\n\nf000\nf001");
-    }
-
-    #[test]
-    fn a_long_description_stops_at_forty_paths() {
-        let text = describe(&paths(43));
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 43);
-        assert_eq!(lines[0], "43 file(s) changed");
-        assert_eq!((lines[1], lines[41]), ("", "f039"));
-        assert_eq!(lines[42], "... and 3 more");
     }
 }

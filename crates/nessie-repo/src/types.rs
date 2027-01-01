@@ -236,3 +236,47 @@ pub struct Pruned {
     /// How many operations were forgotten.
     pub operations: usize,
 }
+
+/// The description of a change that nobody described: a count, a blank line,
+/// then one path per line, at most 40, then how many more there are.
+#[must_use]
+pub fn describe<'a>(paths: impl ExactSizeIterator<Item = &'a RepoPath>) -> String {
+    const LISTED: usize = 40;
+    let count = paths.len();
+    // A blank line after the count, so git reads the count alone as the subject.
+    let mut out = format!("{count} file(s) changed\n");
+    for path in paths.take(LISTED) {
+        out.push('\n');
+        out.push_str(path.as_str());
+    }
+    if count > LISTED {
+        out.push_str(&format!("\n... and {} more", count - LISTED));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(n: usize) -> String {
+        let name = |i| format!("f{i:03}").parse().expect("valid path");
+        let paths: Vec<RepoPath> = (0..n).map(name).collect();
+        describe(paths.iter())
+    }
+
+    #[test]
+    fn a_description_counts_then_lists() {
+        assert_eq!(text(2), "2 file(s) changed\n\nf000\nf001");
+    }
+
+    #[test]
+    fn a_long_description_stops_at_forty_paths() {
+        let text = text(43);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 43);
+        assert_eq!(lines[0], "43 file(s) changed");
+        assert_eq!((lines[1], lines[41]), ("", "f039"));
+        assert_eq!(lines[42], "... and 3 more");
+    }
+}
