@@ -1,5 +1,5 @@
 //! A volume on the user's own machine, for work that must not depend on a
-//! network: as a plain folder ([`Copy`]) or as a mounted drive ([`Drive`]).
+//! network: as a plain folder ([`Copy`](struct@Copy)) or as a mounted drive ([`Drive`]).
 //!
 //! Both keep a journal of the trees, the contents and the changes that
 //! wait, and send and fetch the same way. A drive fetches a content when it is
