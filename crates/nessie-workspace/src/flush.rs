@@ -94,6 +94,32 @@ impl Mount {
         self.settle(st, batch, &HashSet::new())
     }
 
+    /// Do `work` at a moment when nobody reads or writes through this mount. It
+    /// is given the paths that were written, removed or opened for writing and
+    /// are not in the repository yet.
+    ///
+    /// This is for a repository that moves its own working copies. It must not
+    /// change a file under somebody who has not finished writing to it: their
+    /// version would then replace one they never saw.
+    ///
+    /// `work` must not call the mount.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] if the spool cannot be read.
+    pub fn while_still<T>(&self, work: impl FnOnce(&[RepoPath]) -> T) -> Result<T, Error> {
+        let _serial = self.serialize();
+        let mut st = self.lock();
+        let (_, mut batch) = self.collect(&st)?;
+        batch.written.append(&mut batch.removed);
+        batch.written.extend(st.open_for_write().cloned());
+        let done = work(&batch.written);
+        // At once: the repository may drop what it held before.
+        let workspace = self.repo.open_workspace(&self.workspace)?;
+        self.notice(&mut st, &workspace, &Batch::default())?;
+        Ok(done)
+    }
+
     fn in_repo(&self, path: &RepoPath) -> Result<bool, Error> {
         match self.repo.entry(&self.workspace, path) {
             Ok(_) => Ok(true),

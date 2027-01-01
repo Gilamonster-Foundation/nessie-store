@@ -1,5 +1,6 @@
 //! A copy of a volume in a folder, and one pass over it.
 
+use crate::drive::{beside, pins};
 use crate::files::Files;
 use crate::journal::Journal;
 use crate::scan::scan;
@@ -7,7 +8,7 @@ use crate::state::{self, LOCAL, State};
 use crate::{Error, Remote};
 use content_addressable::ContentId;
 use content_addressable::structures::dir_tree::Link;
-use nessie_backend_core::{BackendError, CasBackend as _};
+use nessie_backend_core::{BackendError, CasBackend as _, ReclaimableCas as _};
 use nessie_cas_disk::DiskCas;
 use nessie_tree::{Nodes, apply, diff, digest};
 use serde::Serialize;
@@ -60,6 +61,20 @@ pub struct Status {
     pub in_the_way: BTreeSet<String>,
     /// What cannot be sent, and why.
     pub left_out: BTreeMap<String, String>,
+    /// For a mounted drive: what it keeps here.
+    pub kept: Option<Kept>,
+}
+
+/// What a mounted drive keeps on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    /// The bytes it takes, directories included.
+    pub bytes: u64,
+    /// The bytes it may take. What waits to be sent, and what is pinned, may go
+    /// over it.
+    pub budget: u64,
+    /// The paths that are always kept. An empty one is the whole volume.
+    pub pins: BTreeSet<String>,
 }
 
 impl Copy {
@@ -197,24 +212,39 @@ impl Status {
     /// [`Error::Invalid`] if the folder is in no copy. Otherwise the folder
     /// could not be read.
     pub fn of(folder: &Path) -> Result<Self, Error> {
-        let top = find(folder)?;
+        let top = find(folder).or_else(|e| {
+            let folder = std::path::absolute(folder)?;
+            let mut dirs = folder.ancestors().filter_map(beside);
+            dirs.find(|dir| dir.join("state.json").exists()).ok_or(e)
+        })?;
         // A pass that ends meanwhile sweeps the tree that was being read.
         Self::read(&top).or_else(|_| Self::read(&top))
     }
 
     fn read(top: &Path) -> Result<Self, Error> {
-        let state: State = state::load(&top.join(LOCAL).join("state.json"))?;
-        let store = DiskCas::open(top.join(LOCAL).join("store"))?;
-        let mut files = Files::open(top);
+        let inside = top.join(LOCAL);
+        let drive = !inside.exists();
+        let dir = if drive { top } else { &inside };
+        let state: State = state::load(&dir.join("state.json"))?;
+        let store = DiskCas::open(dir.join("store"))?;
         // While the folder is between two trunks, what differs says nothing.
-        let found = if state.fetching.is_some() {
+        let found = if drive || state.fetching.is_some() {
             crate::scan::Scan::default()
         } else {
             let known = known(&store, &state.disk)?;
+            let mut files = Files::open(top);
             scan(&mut files, &known, &state.in_the_way, Duration::ZERO)?
         };
-        let waiting_since = state.waiting().next().map(|made| made.at);
+        let kept = match state.budget {
+            Some(budget) => Some(Kept {
+                bytes: store.iter_local()?.iter().map(|blob| blob.size_bytes).sum(),
+                budget,
+                pins: pins(&dir.join("pins.json")),
+            }),
+            None => None,
+        };
         let changed = found.changes.iter().map(|(path, _)| path.to_string());
+        let waiting_since = state.waiting().next().map(|made| made.at);
         Ok(Self {
             base: state.base.commit.clone(),
             synced: state.synced,
@@ -225,6 +255,7 @@ impl Status {
             in_the_way: state.in_the_way,
             left_out: found.left_out,
             remote: state.remote,
+            kept,
         })
     }
 }

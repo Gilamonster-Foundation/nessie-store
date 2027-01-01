@@ -61,10 +61,19 @@ impl Journal {
 
     pub(crate) fn open(dir: &Path) -> Result<Self, Error> {
         let lock = File::create(dir.join("lock"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::InUse(dir.to_owned())),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
+        let mut tries = 20;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                // A program that is about to end still has it, and so has a
+                // child process until it runs its own program.
+                Err(TryLockError::WouldBlock) if tries > 0 => {
+                    tries -= 1;
+                    sleep(Duration::from_millis(50));
+                }
+                Err(TryLockError::WouldBlock) => return Err(Error::InUse(dir.to_owned())),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
         }
         let state: State = state::load(&dir.join("state.json"))?;
         Ok(Self {

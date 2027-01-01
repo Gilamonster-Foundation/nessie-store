@@ -34,14 +34,19 @@
 #![deny(missing_docs)]
 
 mod copy;
+mod drive;
 mod fetch;
 mod files;
 mod journal;
+mod nfs;
 mod remote;
 mod scan;
 mod state;
+mod view;
 
-pub use copy::{Copy, Report, Status};
+pub use copy::{Copy, Kept, Report, Status};
+pub use drive::{Drive, pin};
+pub use nfs::{Served, serve};
 pub use remote::Remote;
 
 use nessie_backend_core::BackendError;
@@ -75,6 +80,9 @@ pub enum Error {
     /// A tree could not be read or made.
     #[error(transparent)]
     Tree(#[from] nessie_tree::Error),
+    /// The mounted view failed.
+    #[error(transparent)]
+    Mount(#[from] nessie_workspace::Error),
     /// A file of the copy could not be read or written.
     #[error("{0}")]
     Io(#[from] std::io::Error),

@@ -34,9 +34,17 @@ impl State {
 
     /// Whether a handle that can write is open on `path`.
     pub(crate) fn is_open_for_write(&self, path: &RepoPath) -> bool {
-        self.handles
-            .values()
-            .any(|open| matches!(open, Open::Spool { path: p, write: true, .. } if p == path))
+        self.open_for_write().any(|open| open == path)
+    }
+
+    /// The path of every handle that can write.
+    pub(crate) fn open_for_write(&self) -> impl Iterator<Item = &RepoPath> {
+        self.handles.values().filter_map(|open| match open {
+            Open::Spool {
+                path, write: true, ..
+            } => Some(path),
+            _ => None,
+        })
     }
 }
 

@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 
-const NOW: Duration = Duration::ZERO;
+pub const NOW: Duration = Duration::ZERO;
 
 /// The network, as the client's `ssh` program: gone while `down` exists, and
 /// cut in the middle of an upload while `cut` does.
@@ -38,16 +38,16 @@ esac
 "#;
 
 /// The daemon with the volume `notes`, and a network to it.
-struct Net {
+pub struct Net {
     dir: TempDir,
     config: String,
     started: Option<Started>,
     // Last, so that everything above is gone before its threads are.
-    rt: Runtime,
+    pub rt: Runtime,
 }
 
 impl Net {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let rt = Runtime::new().expect("a runtime");
         let dir = tempfile::tempdir().expect("a directory");
         let mut published = BTreeMap::new();
@@ -102,11 +102,11 @@ carol = "read"
         self.rt.block_on(started.stop()).expect("a clean stop");
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub fn at(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
 
-    fn set(&self, name: &str, on: bool) {
+    pub fn set(&self, name: &str, on: bool) {
         if on {
             fs::write(self.at(name), "").expect("write");
         } else {
@@ -115,14 +115,14 @@ carol = "read"
     }
 
     /// A new copy for `login`, named `copy`, with everything in it.
-    fn clone(&self, login: &str, copy: &str) -> (Copy, PathBuf) {
+    pub fn clone(&self, login: &str, copy: &str) -> (Copy, PathBuf) {
         let folder = self.at(&format!("{login}-{copy}"));
         let mut made = Copy::create(self.remote(login, copy), &folder).expect("create");
         made.sync(NOW).expect("the first pass");
         (made, folder)
     }
 
-    fn remote(&self, login: &str, copy: &str) -> Remote {
+    pub fn remote(&self, login: &str, copy: &str) -> Remote {
         let script = self.at("ssh.sh").to_str().expect("UTF-8").to_owned();
         Remote {
             ssh: vec!["sh".to_owned(), script, login.to_owned()],
@@ -138,7 +138,7 @@ carol = "read"
 }
 
 /// Every file of a folder, with what makes it what it is.
-fn files(top: &Path) -> BTreeMap<String, (char, Vec<u8>)> {
+pub fn files(top: &Path) -> BTreeMap<String, (char, Vec<u8>)> {
     let mut files = BTreeMap::new();
     let mut todo = vec![top.to_owned()];
     while let Some(dir) = todo.pop() {
@@ -164,13 +164,13 @@ fn files(top: &Path) -> BTreeMap<String, (char, Vec<u8>)> {
     files
 }
 
-fn write(top: &Path, path: &str, contents: impl AsRef<[u8]>) {
+pub fn write(top: &Path, path: &str, contents: impl AsRef<[u8]>) {
     let path = top.join(path);
     fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
     fs::write(path, contents).expect("write");
 }
 
-fn read(top: &Path, path: &str) -> String {
+pub fn read(top: &Path, path: &str) -> String {
     String::from_utf8(fs::read(top.join(path)).expect("read")).expect("UTF-8")
 }
 
