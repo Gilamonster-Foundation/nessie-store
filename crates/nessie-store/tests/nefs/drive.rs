@@ -273,6 +273,9 @@ fn work_on_a_drive_is_kept_and_lands() {
     assert!(matches!(drive.drive.sync(), Err(Error::Unreachable(_))));
     assert!(drive.status().waiting > 0);
     drive.write("late.md", b"not taken in yet");
+    drive.write(".DS_Store", b"never sent");
+    assert_eq!(drive.status().changed, ["late.md"]);
+    drive.remove(".DS_Store").expect("remove");
     let mut drive = drive.again();
     assert_eq!(drive.read("plan.md").expect("read"), b"one");
     assert_eq!(drive.read("late.md").expect("read"), b"not taken in yet");
@@ -359,6 +362,36 @@ fn a_drive_keeps_to_its_budget_and_drops_nothing_that_is_needed() {
     bob.sync(NOW).expect("sync");
     assert_eq!(files(&b)["mine"].1, noise(9 * MB, 9));
     assert_eq!(drive.read("f1").expect("fetched again"), noise(2 * MB, 1));
+}
+
+/// A power cut can leave half of a content that was fetched. It is fetched again.
+#[test]
+fn a_damaged_copy_is_fetched_again() {
+    let net = Net::new();
+    let (mut bob, b) = net.clone("bob", "laptop");
+    write(&b, "f", noise(MB, 1));
+    bob.sync(NOW).expect("sync");
+    let drive = Mounted::new(&net, "alice", 100 * MB);
+    assert_eq!(drive.read("f").expect("read"), noise(MB, 1));
+    drive.served.settle(Duration::ZERO).expect("settle");
+    let store = net.at(".alice-drive.nefs/store");
+    let mut todo = vec![store];
+    let mut damaged = 0;
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(dir).expect("the store") {
+            let (path, md) = entry
+                .and_then(|e| Ok((e.path(), e.metadata()?)))
+                .expect("stat");
+            if md.is_dir() {
+                todo.push(path);
+            } else if md.len() == MB as u64 {
+                fs::write(path, noise(MB / 2, 1)).expect("damage");
+                damaged += 1;
+            }
+        }
+    }
+    assert_eq!(damaged, 1);
+    assert_eq!(drive.read("f").expect("read"), noise(MB, 1));
 }
 
 /// Regression: NFS has no close, and every file of a large copy stayed open

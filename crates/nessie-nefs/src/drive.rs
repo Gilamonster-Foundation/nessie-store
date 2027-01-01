@@ -239,7 +239,7 @@ impl Drive {
             ids.retain(|id| coming.insert(*id));
             let drive = self.clone();
             std::thread::spawn(move || {
-                if let Err(Error::Unreachable(_)) = drive.fetch_all(&ids) {
+                if let Err(Error::Unreachable(_)) = drive.fetch_all(&ids, false) {
                     drive.offline.store(true, Ordering::Relaxed);
                 }
                 lock(&drive.coming).retain(|id| !ids.contains(id));
@@ -295,19 +295,29 @@ impl Drive {
         self.view.journal.store.has(blob).unwrap_or(false)
     }
 
-    fn fetch_all(&self, ids: &[Id]) -> Result<(), Error> {
+    /// Fetch `ids`. Those to `keep` are on the disk for sure when this returns.
+    fn fetch_all(&self, ids: &[Id], keep: bool) -> Result<(), Error> {
         let journal = &self.view.journal;
         journal.remote.get(ids, |id, _, bytes| {
             let blob = digest(hash(id).expect("the id of a content"));
             // Before it is here, or it might be the first to go.
             self.view.note_use(&blob);
             self.grew.store(true, Ordering::Relaxed);
-            journal.store.put_keyed(&blob, bytes).map_err(|e| match e {
+            let put = if keep {
+                journal.store.put_keyed(&blob, bytes)
+            } else {
+                journal.store.put_replaceable(&blob, bytes)
+            };
+            put.map_err(|e| match e {
                 BackendError::InvalidArgument(_) => {
                     Error::Answer(format!("something else was sent as {id}"))
                 }
-                e => e.into(),
-            })
+                e => Error::from(e),
+            })?;
+            // Who waits for this one need not wait for the rest.
+            lock(&self.coming).remove(id);
+            self.arrived.notify_all();
+            Ok(())
         })
     }
 
@@ -342,7 +352,7 @@ impl Drive {
                 contents.insert(blob);
             }
         }
-        self.fetch_all(&missing)?;
+        self.fetch_all(&missing, true)?;
         *kept = Kept {
             of: Some((*tree, pins)),
             contents,

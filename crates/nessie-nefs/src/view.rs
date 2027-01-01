@@ -9,7 +9,7 @@ use crate::journal::Journal;
 use content_addressable::ContentId;
 use content_addressable::store::{NodeStoreExt as _, StoreError};
 use content_addressable::structures::dir_tree::{DirNode, Link};
-use nessie_backend_core::{BackendError, CasBackend as _, Digest};
+use nessie_backend_core::{BackendError, CasBackend as _, Digest, ReclaimableCas as _};
 use nessie_repo::{
     ChangeId, CommitId, CommitInfo, CommitRef, Delta, Edit, Entry, EntryKind, LandOutcome,
     Operation, Pruned, Repo, RepoError, RepoPath, Side, Verdict, Workspace, WorkspaceId,
@@ -240,13 +240,18 @@ impl Repo for View {
         let Link::File { id, .. } = self.now(path)? else {
             return Err(RepoError::NotAFile(path.clone()));
         };
-        match self.journal.store.get(&digest(id.digest_bytes())) {
-            Ok(content) => Ok(content),
-            Err(BackendError::BlobNotFound(_)) => {
-                Err(io::Error::new(ErrorKind::WouldBlock, format!("{path} is not here")).into())
-            }
-            Err(e) => Err(failed(e)),
+        let (store, blob) = (&self.journal.store, digest(id.digest_bytes()));
+        let e = match store.get(&blob) {
+            Ok(content) => return Ok(content),
+            Err(e) => e,
+        };
+        // A power cut can leave half of one. Out of the way, it can be fetched.
+        if store.verify(&blob).is_ok_and(|whole| !whole) {
+            store.quarantine(&blob).map_err(failed)?;
+        } else if !matches!(e, BackendError::BlobNotFound(_)) {
+            return Err(failed(e));
         }
+        Err(io::Error::new(ErrorKind::WouldBlock, format!("{path} is not here")).into())
     }
 
     fn diff(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Delta>, RepoError> {

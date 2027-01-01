@@ -243,7 +243,16 @@ impl Status {
             }),
             None => None,
         };
-        let changed = found.changes.iter().map(|(path, _)| path.to_string());
+        let mut changed: BTreeSet<_> = found.changes.into_iter().map(|(p, _)| p).collect();
+        if drive {
+            // Saved, and not in a change yet.
+            changed = nessie_workspace::unflushed(&dir.join("spool"))?;
+            changed.extend(
+                diff(&Nodes(&store), &state.tree(), &state.disk)?
+                    .into_iter()
+                    .map(|c| c.0),
+            );
+        }
         let waiting_since = state.waiting().next().map(|made| made.at);
         Ok(Self {
             base: state.base.commit.clone(),
@@ -251,7 +260,7 @@ impl Status {
             trouble: state.trouble.clone(),
             waiting: state.waiting().count(),
             waiting_since,
-            changed: changed.collect(),
+            changed: changed.iter().map(ToString::to_string).collect(),
             in_the_way: state.in_the_way,
             left_out: found.left_out,
             remote: state.remote,
