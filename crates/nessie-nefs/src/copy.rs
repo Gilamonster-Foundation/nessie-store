@@ -26,7 +26,7 @@ pub struct Copy {
     /// The files of the tree last listed, because most passes find it the same.
     known: Option<(ContentId, Arc<BTreeMap<String, Link>>)>,
     /// Held as long as this exists.
-    _lock: File,
+    _lock: Lock,
 }
 
 /// What one pass did.
@@ -64,6 +64,28 @@ pub struct Status {
     pub in_the_way: BTreeSet<String>,
     /// What cannot be sent, and why.
     pub left_out: BTreeMap<String, String>,
+}
+
+/// The right to change a copy.
+struct Lock(File);
+
+impl Lock {
+    fn take(file: &Path, copy: &Path) -> Result<Self, Error> {
+        let lock = File::create(file)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self(lock)),
+            Err(TryLockError::WouldBlock) => Err(Error::InUse(copy.to_owned())),
+            Err(TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a child process has it open too, until
+        // it runs its own program.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Copy {
@@ -111,12 +133,7 @@ impl Copy {
     /// has it open.
     pub fn open(folder: &Path) -> Result<Self, Error> {
         let top = find(folder)?;
-        let lock = File::create(top.join(LOCAL).join("lock"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::InUse(top)),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
-        }
+        let lock = Lock::take(&top.join(LOCAL).join("lock"), &top)?;
         Ok(Self {
             state: state::load(&top.join(LOCAL).join("state.json"))?,
             files: Files::open(&top),
