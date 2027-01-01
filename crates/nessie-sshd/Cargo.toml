@@ -1,6 +1,6 @@
 [package]
 name = "nessie-sshd"
-description = "An SSH server that serves SFTP only, over the workspaces of nessie-store volumes. Logins are public keys fetched per login and cached."
+description = "An SSH server over the workspaces of nessie-store volumes: SFTP, and the commands of a client that keeps its own copy. Logins are public keys fetched per login and cached."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,10 @@ homepage.workspace = true
 
 [dependencies]
 nessie-repo = { path = "../nessie-repo", version = "0.5.0" }
+nessie-tree = { path = "../nessie-tree", version = "0.5.0" }
 nessie-workspace = { path = "../nessie-workspace", version = "0.5.0" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 russh = { workspace = true }
 russh-sftp = { workspace = true }
 tokio = { workspace = true }
@@ -23,6 +26,7 @@ tracing = { workspace = true }
 rand = "0.10"
 
 [dev-dependencies]
+content-addressable = { workspace = true }
 nessie-merge = { path = "../nessie-merge", version = "0.5.0" }
 nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.0" }
 tempfile = "3"

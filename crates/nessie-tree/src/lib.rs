@@ -35,6 +35,7 @@
 mod apply;
 mod nodes;
 mod publish;
+pub mod wire;
 
 pub use apply::apply;
 pub use nodes::{Nodes, digest};

@@ -16,7 +16,9 @@ writers never block each other.
 ## Decisions
 
 1. **Speak SSH, serve SFTP.** Stock `sshfs` mounts it and every SFTP client reads it, with no
-   client code of ours. The server is SFTP only: no shell, no command, no forwarding.
+   client code of ours. Beside it the server answers a few commands of a client that keeps its
+   own copy and works offline (`nessie_tree::wire`). There is no shell, no other command and no
+   forwarding.
 2. **GitHub keys are the identity.** The SSH user name is a GitHub login. The offered key must
    be one that GitHub publishes for that login. An allowlist comes first.
 3. **Git on disk.** A volume's history is a bare git repository, so ordinary git tools read it.

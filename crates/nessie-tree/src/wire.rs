@@ -1,0 +1,124 @@
+//! What a client and a server say to each other about a tree.
+//!
+//! Each request is one command on an SSH connection, so the login, the
+//! encryption and the key are SSH's. Both halves use these types.
+//!
+//! ```text
+//! ssh HOST nefs/0 root VOLUME trunk      the trunk commit and its root
+//! ssh HOST nefs/0 get VOLUME < IDS       the bytes each id names
+//! ```
+//!
+//! The number after `nefs/` is [`VERSION`]. A server refuses a version it does
+//! not speak. Version 0 may change from release to release.
+//!
+//! An answer starts with one line of JSON, a [`Reply`]. A refusal says why in
+//! `error`, and the command then exits with status 1. After a `get` the line
+//! is followed by one [`Part`] per id, in the order they were asked for: a
+//! line of JSON and, if the server has the content, exactly `size` bytes.
+//!
+//! A list of ids goes to the command's input, one to a line, at most
+//! [`MAX_LIST`] bytes of it. The server reads the whole list before it answers,
+//! so a client may write all of it and then read.
+//!
+//! Nothing that arrives is trusted: whoever receives a part checks it against
+//! its id. An answer that stops short is an error, whatever its status.
+
+use content_addressable::{ClassifiedCid, ContentId};
+use nessie_repo::CommitId;
+use serde::{Deserialize, Serialize};
+
+/// The id of a tree node or of a file's content.
+pub type Id = ClassifiedCid;
+
+/// The version of the contract.
+pub const VERSION: u32 = 0;
+
+/// The most bytes a list of ids may take, which is about 17,000 ids.
+pub const MAX_LIST: u64 = 1024 * 1024;
+
+/// The first line of every answer. Exactly one of `ok` and `error` is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply<T> {
+    /// The [`VERSION`] the server answered in.
+    pub nefs: u32,
+    /// The answer.
+    #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    pub ok: Option<T>,
+    /// Why there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Refusal>,
+}
+
+fn none<T>() -> Option<T> {
+    None
+}
+
+/// Why a request was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// What kind of refusal it is, for a program.
+    pub code: Code,
+    /// The same for a person.
+    pub message: String,
+}
+
+/// The kinds of refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Code {
+    /// The server does not speak this version.
+    Version,
+    /// The request is not one of the contract, or is not well formed.
+    Request,
+    /// The volume does not exist, or the login has no role on it.
+    Volume,
+    /// The server failed. The same request may work later.
+    Server,
+}
+
+/// The answer to `root`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Root {
+    /// The trunk commit, as text. This is the name to keep.
+    pub commit: String,
+    /// The root of its tree.
+    pub root: ContentId,
+}
+
+impl Root {
+    /// The answer for a commit.
+    #[must_use]
+    pub fn new(commit: &CommitId, root: ContentId) -> Self {
+        Self {
+            commit: commit.to_string(),
+            root,
+        }
+    }
+}
+
+/// The answer to `get`, which the parts follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parts {
+    /// How many parts follow: one for each id asked for.
+    pub parts: usize,
+}
+
+/// The line before the bytes of one node or content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// The id.
+    pub id: Id,
+    /// How many bytes follow the line. Absent if there is no such content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// The BLAKE3 hash in an id of a node or of a content, the two kinds of id a
+/// tree holds. `None` for any other kind.
+#[must_use]
+pub fn hash(id: &Id) -> Option<[u8; 32]> {
+    id.as_content()
+        .map(ContentId::digest_bytes)
+        .or_else(|| id.as_raw().map(|raw| raw.digest_bytes()))
+}

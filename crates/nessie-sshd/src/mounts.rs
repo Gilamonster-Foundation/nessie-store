@@ -2,7 +2,8 @@
 //! flushes and finishes them.
 
 use crate::{Config, Error, Role, Volume, paths};
-use nessie_repo::WorkspaceId;
+use nessie_repo::{Repo, WorkspaceId};
+use nessie_tree::Trees;
 use nessie_workspace::{Mount, Options};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,9 +23,17 @@ struct Live {
     mount: Arc<Mount>,
 }
 
+/// What serves a volume's trunk as a tree.
+pub(crate) struct Served {
+    pub(crate) repo: Arc<dyn Repo>,
+    pub(crate) trees: Arc<Trees>,
+}
+
 /// The volumes of a server and every mount made on them so far.
 pub(crate) struct Mounts {
     volumes: BTreeMap<String, Volume>,
+    /// One for each volume.
+    trees: BTreeMap<String, Arc<Trees>>,
     /// `<data_dir>/spool`.
     spool: PathBuf,
     quiet: Duration,
@@ -35,6 +44,8 @@ pub(crate) struct Mounts {
 }
 
 impl Mounts {
+    /// Check the volumes and open their trees. This touches the disk, so it
+    /// runs on a blocking thread.
     pub(crate) fn new(config: &Config, volumes: Vec<Volume>) -> Result<Self, Error> {
         let mut by_name = BTreeMap::new();
         for volume in volumes {
@@ -51,8 +62,14 @@ impl Mounts {
                 )));
             }
         }
+        let mut trees = BTreeMap::new();
+        for name in by_name.keys() {
+            let opened = Trees::open(&config.data_dir.join("trees").join(name))?;
+            trees.insert(name.clone(), Arc::new(opened));
+        }
         Ok(Self {
             volumes: by_name,
+            trees,
             spool: config.data_dir.join("spool"),
             quiet: config.quiet,
             live: Mutex::new(BTreeMap::new()),
@@ -63,6 +80,14 @@ impl Mounts {
     /// not exist and for one the login has no role on, so the two look alike.
     pub(crate) fn role(&self, volume: &str, login: &str) -> Option<Role> {
         self.volumes.get(volume)?.access.get(login).copied()
+    }
+
+    /// What serves `volume` as a tree. This does not look at any role.
+    pub(crate) fn served(&self, volume: &str) -> Option<Served> {
+        Some(Served {
+            repo: self.volumes.get(volume)?.repo.clone(),
+            trees: self.trees.get(volume)?.clone(),
+        })
     }
 
     /// The names of the volumes `login` has a role on, in order.

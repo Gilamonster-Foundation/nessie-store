@@ -17,6 +17,10 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
+    /// The published trees of a volume could not be opened.
+    #[error("the published trees: {0}")]
+    Trees(#[from] nessie_tree::Error),
+
     /// The host key file could not be written, or does not hold a private key.
     #[error("host key: {0}")]
     HostKey(String),
