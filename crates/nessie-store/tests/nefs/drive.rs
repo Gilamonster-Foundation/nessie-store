@@ -46,9 +46,9 @@ impl<'a> Mounted<'a> {
 
     /// Stop, and start again from what the disk has.
     fn again(self) -> Self {
-        let (net, folder) = (self.net, self.folder.clone());
-        self.served.stop();
-        drop(self);
+        let (net, folder) = (self.net, self.folder);
+        net.rt.block_on(self.served.stop());
+        drop(self.drive);
         Self::open(net, folder)
     }
 
@@ -351,6 +351,7 @@ fn a_drive_keeps_to_its_budget_and_drops_nothing_that_is_needed() {
     assert_eq!(drive.read("mine").expect("read"), noise(9 * MB, 9));
     assert_eq!(drive.read("pinned/p").expect("read"), noise(2 * MB, 7));
     assert!(drive.read("f1").is_err(), "it had to go");
+    assert_eq!(drive.read("f6").expect("read"), noise(2 * MB, 6));
     net.set("down", false);
     drive.sync();
     drive.sync();

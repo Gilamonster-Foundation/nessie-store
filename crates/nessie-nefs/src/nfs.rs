@@ -21,17 +21,16 @@ use std::os::unix::fs::MetadataExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 
 const ROOT: fileid3 = 1;
 
 /// A drive that is being served.
-#[derive(Clone)]
 pub struct Served {
     face: Arc<Face>,
     /// Where it can be mounted, on the loopback address.
     pub port: u16,
-    listening: AbortHandle,
+    listening: JoinHandle<io::Result<()>>,
 }
 
 struct Face {
@@ -128,7 +127,7 @@ pub async fn serve(drive: Arc<Drive>) -> Result<Served, crate::Error> {
     });
     let listener = NFSTcpListener::bind("127.0.0.1:0", Nfs(face.clone())).await?;
     let port = listener.get_listen_port();
-    let listening = tokio::spawn(async move { listener.handle_forever().await }).abort_handle();
+    let listening = tokio::spawn(async move { listener.handle_forever().await });
     Ok(Served {
         face,
         port,
@@ -142,10 +141,12 @@ impl Served {
         self.face.closed.store(true, Ordering::Relaxed);
     }
 
-    /// Take no more connections, and let go of the drive once those there are
-    /// have ended.
-    pub fn stop(&self) {
+    /// Take no more connections, and let go of the drive. Those there are keep
+    /// it until they end.
+    pub async fn stop(self) {
         self.listening.abort();
+        // It is over either way.
+        let _ = self.listening.await;
     }
 
     /// The file system that is served, as the server sees it.

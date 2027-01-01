@@ -351,7 +351,9 @@ impl Drive {
         Ok(())
     }
 
-    /// Remove the contents that were not read for longest until the rest fits.
+    /// Remove the contents that were not used for longest until the rest fits.
+    /// Only a pass that reached the server does this: nothing goes that could not
+    /// be fetched again.
     /// What has not landed, and what is pinned, stays whatever room it takes.
     fn make_room(&self) -> Result<(), Error> {
         if !self.grew.swap(false, Ordering::Relaxed) {

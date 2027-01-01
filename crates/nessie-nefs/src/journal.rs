@@ -31,7 +31,29 @@ pub(crate) struct Journal {
     dir: PathBuf,
     /// Never held while the network is used.
     state: Mutex<State>,
-    _lock: File,
+    _lock: Lock,
+}
+
+/// The right to change a copy.
+struct Lock(File);
+
+impl Lock {
+    fn take(file: &Path, copy: &Path) -> Result<Self, Error> {
+        let lock = File::create(file)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self(lock)),
+            Err(TryLockError::WouldBlock) => Err(Error::InUse(copy.to_owned())),
+            Err(TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a child process has it open too, until
+        // it runs its own program.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Journal {
@@ -60,21 +82,7 @@ impl Journal {
     }
 
     pub(crate) fn open(dir: &Path) -> Result<Self, Error> {
-        let lock = File::create(dir.join("lock"))?;
-        let mut tries = 20;
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                // A program that is about to end still has it, and so has a
-                // child process until it runs its own program.
-                Err(TryLockError::WouldBlock) if tries > 0 => {
-                    tries -= 1;
-                    sleep(Duration::from_millis(50));
-                }
-                Err(TryLockError::WouldBlock) => return Err(Error::InUse(dir.to_owned())),
-                Err(TryLockError::Error(e)) => return Err(e.into()),
-            }
-        }
+        let lock = Lock::take(&dir.join("lock"), dir)?;
         let state: State = state::load(&dir.join("state.json"))?;
         Ok(Self {
             remote: state.remote.clone(),
