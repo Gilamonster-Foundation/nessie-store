@@ -354,13 +354,20 @@ impl Face {
         self.attrs(id)
     }
 
-    fn make(&self, dir: fileid3, name: &filename3, exclusive: bool) -> Done<fileid3> {
+    fn make(
+        &self,
+        dir: fileid3,
+        name: &filename3,
+        exclusive: bool,
+        truncate: bool,
+    ) -> Done<fileid3> {
         let path = self.child(dir, name)?;
         let how = OpenFlags {
             read: true,
             write: true,
             create: true,
             exclusive,
+            truncate,
             ..OpenFlags::default()
         };
         let handle = self.with_content(&path, || self.drive.mount.open_file(&path, how))?;
@@ -518,7 +525,8 @@ impl NFSFileSystem for Nfs {
     ) -> Done<(fileid3, fattr3)> {
         let name = filename3::from(name.as_ref());
         self.run(move |face| {
-            let id = face.make(dir, &name, false)?;
+            let truncate = matches!(attr.size, set_size3::size(0));
+            let id = face.make(dir, &name, false, truncate)?;
             Ok((id, face.set(id, &attr)?))
         })
         .await
@@ -526,7 +534,8 @@ impl NFSFileSystem for Nfs {
 
     async fn create_exclusive(&self, dir: fileid3, name: &filename3) -> Done<fileid3> {
         let name = filename3::from(name.as_ref());
-        self.run(move |face| face.make(dir, &name, true)).await
+        self.run(move |face| face.make(dir, &name, true, false))
+            .await
     }
 
     async fn mkdir(&self, dir: fileid3, name: &filename3) -> Done<(fileid3, fattr3)> {

@@ -13,7 +13,7 @@ use nessie_repo::{RepoPath, WorkspaceId};
 use nessie_tree::wire::{Id, Root, hash};
 use nessie_tree::{Nodes, apply, diff, digest};
 use nessie_workspace::{Mount, Options};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -44,8 +44,6 @@ pub struct Drive {
     /// The contents on their way.
     coming: Mutex<HashSet<Id>>,
     arrived: Condvar,
-    /// When each content was last asked for, in seconds since 1970.
-    used: Mutex<HashMap<String, i64>>,
     /// Whether contents were added since the room they take was last checked.
     grew: AtomicBool,
     kept: Mutex<Kept>,
@@ -116,7 +114,7 @@ impl Drive {
         let journal = Journal::open(&dir)?;
         let spool = journal.local("spool");
         let used = state::load(&journal.local("used.json")).unwrap_or_default();
-        let view = Arc::new(View::new(journal));
+        let view = Arc::new(View::new(journal, used));
         let mut options = Options::new(SystemTime::now());
         options.quiet = Duration::from_secs(2);
         let me = WorkspaceId::new("me", "drive").map_err(|e| Error::Invalid(e.to_string()))?;
@@ -127,7 +125,6 @@ impl Drive {
             shown: AtomicU64::new(0),
             coming: Mutex::default(),
             arrived: Condvar::new(),
-            used: Mutex::new(used),
             grew: AtomicBool::new(true),
             kept: Mutex::default(),
         })
@@ -156,7 +153,7 @@ impl Drive {
         self.offline.store(unreachable, Ordering::Relaxed);
         let journal = &self.view.journal;
         journal.note_end(done.as_ref().map(|report| report.waiting))?;
-        state::save(&journal.local("used.json"), &*lock(&self.used))?;
+        state::save(&journal.local("used.json"), &*self.view.used())?;
         done
     }
 
@@ -303,7 +300,7 @@ impl Drive {
         journal.remote.get(ids, |id, _, bytes| {
             let blob = digest(hash(id).expect("the id of a content"));
             // Before it is here, or it might be the first to go.
-            self.note_use(&blob);
+            self.view.note_use(&blob);
             self.grew.store(true, Ordering::Relaxed);
             journal.store.put_keyed(&blob, bytes).map_err(|e| match e {
                 BackendError::InvalidArgument(_) => {
@@ -314,15 +311,11 @@ impl Drive {
         })
     }
 
-    fn note_use(&self, blob: &Digest) {
-        lock(&self.used).insert(blob.to_string(), crate::journal::now());
-    }
-
     /// Note that the file at `path` was read.
     pub(crate) fn was_read(&self, path: &RepoPath) {
         let tree = self.view.journal.state().disk;
         if let Ok(Some(Link::File { id, .. })) = self.view.at(&tree, path) {
-            self.note_use(&digest(id.digest_bytes()));
+            self.view.note_use(&digest(id.digest_bytes()));
         }
     }
 
@@ -377,7 +370,7 @@ impl Drive {
             return Ok(());
         }
         let keep = self.needed(&state)?;
-        let mut used = lock(&self.used);
+        let mut used = self.view.used();
         blobs.sort_by_cached_key(|blob| used.get(&blob.digest.to_string()).copied());
         for blob in blobs {
             if room <= budget {

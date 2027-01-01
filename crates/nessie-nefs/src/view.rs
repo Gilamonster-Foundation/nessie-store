@@ -5,11 +5,11 @@
 //! Nothing here uses the network. A file whose content is not here says so with
 //! [`absent`], and whoever asked can fetch it and ask again.
 
-use crate::journal::Journal;
+use crate::journal::{Journal, now};
 use content_addressable::ContentId;
 use content_addressable::store::{NodeStoreExt as _, StoreError};
 use content_addressable::structures::dir_tree::{DirNode, Link};
-use nessie_backend_core::{BackendError, CasBackend as _};
+use nessie_backend_core::{BackendError, CasBackend as _, Digest};
 use nessie_repo::{
     ChangeId, CommitId, CommitInfo, CommitRef, Delta, Edit, Entry, EntryKind, LandOutcome,
     Operation, Pruned, Repo, RepoError, RepoPath, Side, Verdict, Workspace, WorkspaceId,
@@ -17,7 +17,7 @@ use nessie_repo::{
 use nessie_tree::{Nodes, apply, diff, digest};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, ErrorKind, Read};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 /// How many directories are kept decoded. All of them are dropped at once when
 /// there are more.
@@ -26,6 +26,8 @@ const DIRS: usize = 20_000;
 pub(crate) struct View {
     pub(crate) journal: Journal,
     dirs: Mutex<HashMap<ContentId, Arc<DirNode>>>,
+    /// When each content was last read or saved, in seconds since 1970.
+    used: Mutex<HashMap<String, i64>>,
     /// Held for reading while contents are added that no tree names yet, and for
     /// writing while those that no tree names are removed.
     pub(crate) sweep: RwLock<()>,
@@ -65,12 +67,21 @@ fn kind(link: &Link) -> EntryKind {
 }
 
 impl View {
-    pub(crate) fn new(journal: Journal) -> Self {
+    pub(crate) fn new(journal: Journal, used: HashMap<String, i64>) -> Self {
         Self {
             journal,
             dirs: Mutex::default(),
+            used: Mutex::new(used),
             sweep: RwLock::default(),
         }
+    }
+
+    pub(crate) fn used(&self) -> MutexGuard<'_, HashMap<String, i64>> {
+        self.used.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn note_use(&self, blob: &Digest) {
+        self.used().insert(blob.to_string(), now());
     }
 
     pub(crate) fn dir(&self, id: &ContentId) -> Result<Arc<DirNode>, RepoError> {
@@ -148,6 +159,7 @@ impl View {
                     executable,
                 } => {
                     let digest = store.put(&mut contents).map_err(failed)?;
+                    self.note_use(&digest);
                     let size = store.size(&digest).map_err(failed)?;
                     let hash = digest.as_bytes().try_into().map_err(failed)?;
                     let mode = if executable { 0o100 } else { 0 };

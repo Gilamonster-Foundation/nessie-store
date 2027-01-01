@@ -220,7 +220,7 @@ fn a_drive_shows_everything_and_fetches_what_is_read() {
     std::os::unix::fs::symlink("docs/plan.md", b.join("link")).expect("symlink");
     bob.sync(NOW).expect("sync");
 
-    let drive = Mounted::new(&net, "alice", 100 * MB);
+    let mut drive = Mounted::new(&net, "alice", 100 * MB);
     let names: Vec<_> = drive.list("").into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["big", "docs", "link", "other", "run.sh"]);
     assert_eq!(drive.find("big").expect("big").1.size, 3 * MB as u64);
@@ -236,8 +236,12 @@ fn a_drive_shows_everything_and_fetches_what_is_read() {
     let asked = Instant::now();
     assert!(matches!(drive.read("other"), Err(nfsstat3::NFS3ERR_IO)));
     assert!(asked.elapsed() < Duration::from_secs(2), "nobody waited");
+    // What replaces all of a file does not need what was in it.
+    drive.write("other", b"all new");
+    assert_eq!(drive.read("other").expect("read"), b"all new");
     net.set("down", false);
-    drive.drive.sync().expect("sync");
+    drive.sync();
+    bob.sync(NOW).expect("sync");
     assert_eq!(drive.files(), files(&b));
     assert!(drive.find("nothing").is_err() && drive.find("big/below").is_err());
 }
@@ -356,7 +360,8 @@ fn a_drive_keeps_to_its_budget_and_drops_nothing_that_is_needed() {
     assert_eq!(drive.read("f1").expect("fetched again"), noise(2 * MB, 1));
 }
 
-/// A drive and a folder at work at random on the same few files.
+/// A drive and a folder at work at random on the same few files, with outages
+/// and restarts. The drive keeps next to nothing.
 #[test]
 fn a_drive_and_a_folder_come_to_the_same() {
     let net = Net::new();
@@ -381,6 +386,13 @@ fn a_drive_and_a_folder_come_to_the_same() {
         match (next(2) == 0, next(10)) {
             (true, 0..5) => drive.write(path, text.as_bytes()),
             (true, 5..7) => drop(drive.remove(path)),
+            (true, 7) => {
+                net.set("down", true);
+                drive.saved();
+                drive.drive.sync().expect_err("down");
+                net.set("down", false);
+            }
+            (true, 8) => drive = drive.again(),
             (true, _) => drive.sync(),
             (false, 0..5) => write(&b, path, text),
             (false, 5..7) => drop(fs::remove_file(b.join(path))),

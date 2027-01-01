@@ -231,7 +231,7 @@ impl Mount {
             }
             return Ok(());
         }
-        self.bring_up(&st, path, Some(&found), false)?;
+        self.bring_up(&st, path, Some(&found), attrs.size == Some(0))?;
         let file = OpenOptions::new()
             .write(true)
             .open(spool::fs_path(&self.spool.upper, path)?)?;
