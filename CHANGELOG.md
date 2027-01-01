@@ -6,6 +6,12 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] — 2027-01-01
+
+A volume can be used from a laptop that is sometimes offline, as a plain folder or, on macOS, as a mounted drive. The
+server keeps a second copy of the trunk's files under `trees/` once a client has asked for it. Everything else on disk
+is unchanged. The `Repo` contract gained a method, so an implementation of it outside this repository needs it.
+
 ### Added
 - **`nessie-tree`: the trunk as a content-addressed tree.** `Trees::publish` stores the tree of the trunk beside the
   git history, in the on-disk blob store: one id names every file, and each directory and file is fetched and

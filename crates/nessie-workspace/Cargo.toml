@@ -10,7 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
+nessie-repo = { path = "../nessie-repo", version = "0.6.0" }
 ignore = { workspace = true }
 thiserror = { workspace = true }
 
@@ -18,5 +18,5 @@ thiserror = { workspace = true }
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
-nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.6.0" }
 tempfile = "3"
