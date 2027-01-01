@@ -20,6 +20,10 @@ All notable changes to nessie-store are documented here. The format follows
   is taken whole or not at all, and once however often it is sent. It lands under the login of the SSH key, and meets
   the trunk from the commit the client worked from. Its id is in the description of the commit that landed it, and
   the client's own time beside it. Each copy has a workspace of its own, named by the client.
+- **`nessie-nefs`: `nefs`, a volume as a plain local folder.** `nefs clone`, `sync`, `watch` and `status`. The files are
+  ordinary files, so work goes on without a network. What changed is sent over the system's `ssh` when there is one,
+  and the folder is then brought up to the trunk. Nothing that waits to be sent is ever removed, and no file is
+  replaced that changed since the last pass. Linux and macOS. See [docs/nefs-client.md](docs/nefs-client.md).
 - **`nessie-tree`: `diff` compares two trees, and `Trees::submit` takes a change made to one.**
 - **`nessie-repo`: `describe` and `CommitId::from_hex`.** The first was private to `nessie-workspace`.
 
