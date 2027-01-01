@@ -3765,7 +3765,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nessie-ac-conformance"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
  "nessie-cas-conformance",
@@ -3773,7 +3773,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-conformance"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
  "pyo3",
@@ -3783,7 +3783,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "blake3",
  "chrono",
@@ -3799,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-mem"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-ac-conformance",
  "nessie-backend-conformance",
@@ -3812,7 +3812,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-backend-zfs"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "nessie-backend-conformance",
@@ -3825,14 +3825,14 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-conformance"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
 ]
 
 [[package]]
 name = "nessie-cas-disk"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
  "nessie-cas-conformance",
@@ -3840,7 +3840,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-peer"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "nessie-backend-core",
@@ -3855,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-cas-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
  "nessie-backend-mem",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-merge"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "nessie-repo",
@@ -3875,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-mtls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agent-mesh-protocol",
  "chrono",
@@ -3898,7 +3898,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-nfs"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "nessie-nfsserve",
@@ -3909,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-nfsserve"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3923,7 +3923,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-ontap-protocol"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "nessie-backend-core",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-reapi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-backend-core",
  "nessie-backend-mem",
@@ -3951,21 +3951,21 @@ dependencies = [
 
 [[package]]
 name = "nessie-repo"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "nessie-repo-conformance"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-repo",
 ]
 
 [[package]]
 name = "nessie-repo-jj"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "futures",
  "jj-lib",
@@ -3976,7 +3976,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-repo-mem"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nessie-repo",
  "nessie-repo-conformance",
@@ -3984,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-s3"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -4002,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-sshd"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytes",
  "nessie-merge",
@@ -4021,7 +4021,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "agent-mesh-protocol",
  "anyhow",
@@ -4079,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "nessie-workspace"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ignore",
  "nessie-repo",

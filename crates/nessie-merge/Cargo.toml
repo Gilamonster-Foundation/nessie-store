@@ -11,9 +11,9 @@ homepage.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
-nessie-repo = { path = "../nessie-repo", version = "0.5.0" }
+nessie-repo = { path = "../nessie-repo", version = "0.5.1" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.0" }
+nessie-repo-mem = { path = "../nessie-repo-mem", version = "0.5.1" }
