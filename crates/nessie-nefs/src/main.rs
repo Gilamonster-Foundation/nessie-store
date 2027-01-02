@@ -5,6 +5,7 @@
 use clap::{Parser, Subcommand};
 use nessie_nefs::{Copy, Drive, Error, Remote, Report, Status};
 use std::fs::Permissions;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -151,7 +152,8 @@ fn run(cmd: Cmd) -> Result<(), Error> {
                 let text = serde_json::to_string_pretty(&status).map_err(std::io::Error::from)?;
                 println!("{text}");
             } else {
-                show(&status);
+                // A reader that has seen enough, such as `grep -q`, is no fault.
+                let _ = show(&status, &mut std::io::stdout().lock());
             }
         }
     }
@@ -287,59 +289,68 @@ fn say(report: &Report) {
     );
 }
 
-fn show(status: &Status) {
+fn show(status: &Status, out: &mut impl Write) -> std::io::Result<()> {
     let remote = &status.remote;
-    println!("{} on {}, as {}", remote.volume, remote.host, remote.copy);
+    writeln!(
+        out,
+        "{} on {}, as {}",
+        remote.volume, remote.host, remote.copy
+    )?;
     match status.synced {
-        Some(at) => println!("last in step with the server {}", ago(at)),
-        None => println!("never in step with the server yet"),
-    }
+        Some(at) => writeln!(out, "last in step with the server {}", ago(at)),
+        None => writeln!(out, "never in step with the server yet"),
+    }?;
     if let Some(trouble) = &status.trouble {
-        println!("the last try failed: {trouble}");
+        writeln!(out, "the last try failed: {trouble}")?;
     }
     match status.waiting_since {
-        Some(at) => println!(
+        Some(at) => writeln!(
+            out,
             "{} change(s) not on the server's trunk yet, the oldest made {}",
             status.waiting,
             ago(at)
         ),
-        None => println!("no changes waiting"),
-    }
+        None if status.changed.is_empty() => writeln!(out, "no changes waiting"),
+        // They are listed below.
+        None => Ok(()),
+    }?;
     if let Some(kept) = &status.kept {
         let megabytes = |bytes| bytes / 1_000_000;
-        println!(
+        writeln!(
+            out,
             "{} MB kept here, of {} MB allowed",
             megabytes(kept.bytes),
             megabytes(kept.budget)
-        );
+        )?;
         for pin in &kept.pins {
-            println!("always kept: /{pin}");
+            writeln!(out, "always kept: /{pin}")?;
         }
     }
-    let list = |title: &str, names: &mut dyn Iterator<Item = String>| {
+    let mut list = |title: &str, names: &mut dyn Iterator<Item = String>| {
         let mut names = names.peekable();
         if names.peek().is_some() {
-            println!("{title}:");
+            writeln!(out, "{title}:")?;
         }
         for name in names {
-            println!("  {name}");
+            writeln!(out, "  {name}")?;
         }
+        std::io::Result::Ok(())
     };
     list(
-        "changed since the last pass",
+        "changed since the last pass, and not sent yet",
         &mut status.changed.iter().cloned(),
-    );
+    )?;
     list(
         "not here, because something else has their place",
         &mut status.in_the_way.iter().cloned(),
-    );
+    )?;
     list(
         "cannot be sent",
         &mut status
             .left_out
             .iter()
             .map(|(name, why)| format!("{name}: {why}")),
-    );
+    )
 }
 
 fn ago(at: i64) -> String {
@@ -350,5 +361,43 @@ fn ago(at: i64) -> String {
         120..7200 => format!("{} minutes ago", seconds / 60),
         7200..172_800 => format!("{} hours ago", seconds / 3600),
         _ => format!("{} days ago", seconds / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(changed: &[&str]) -> String {
+        let status = Status {
+            remote: Remote {
+                ssh: vec!["ssh".to_owned()],
+                host: "host".to_owned(),
+                volume: "notes".to_owned(),
+                copy: "laptop".to_owned(),
+            },
+            base: String::new(),
+            synced: None,
+            trouble: None,
+            waiting: 0,
+            waiting_since: None,
+            changed: changed.iter().map(|&name| name.to_owned()).collect(),
+            in_the_way: Default::default(),
+            left_out: Default::default(),
+            kept: None,
+        };
+        let mut out = Vec::new();
+        show(&status, &mut out).expect("written");
+        String::from_utf8(out).expect("text")
+    }
+
+    /// Regression: a file saved since the last pass was listed below the words
+    /// "no changes waiting", though it was nowhere but here.
+    #[test]
+    fn nothing_waits_only_when_every_file_was_sent() {
+        assert!(told(&[]).contains("no changes waiting"));
+        let text = told(&["plan.md"]);
+        assert!(!text.contains("no changes waiting"), "{text}");
+        assert!(text.contains("not sent yet:\n  plan.md\n"), "{text}");
     }
 }
