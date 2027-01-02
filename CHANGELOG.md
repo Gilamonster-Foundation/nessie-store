@@ -6,6 +6,10 @@ All notable changes to nessie-store are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`nefs status` says "no changes waiting" only when every file was sent.** It also said so above a list of files that
+  were saved since the last pass. It no longer fails when its reader stops early, as `grep -q` does.
+
 ## [0.6.0] — 2027-01-01
 
 A volume can be used from a laptop that is sometimes offline, as a plain folder or, on macOS, as a mounted drive. The
